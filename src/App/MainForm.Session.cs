@@ -11,6 +11,7 @@ namespace LuaActions { public sealed partial class MainForm {
             public string Script, File, Character;
             public bool NativeData;
             public bool VirtualMouse;
+            public bool BackgroundInput;
             public bool PerformanceGraph;
             public int RecorderMode;
             public int CompactLayoutVersion;
@@ -32,6 +33,7 @@ namespace LuaActions { public sealed partial class MainForm {
                 var saved=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<SavedSession>(System.IO.File.ReadAllText(path));
                 if (saved==null || saved.Script==null || saved.Script.Length>262144) throw new InvalidDataException("Gespeicherte Sitzung ungueltig.");
                 currentFile=saved.File; editor.Text=EditorText(saved.Script); nativeData.Checked=saved.NativeData;virtualClicks.Checked=saved.VirtualMouse;
+                backgroundInput.Checked=saved.BackgroundInput;
                 virtualLootSpeed.SelectedIndex=saved.VirtualLootSpeed>=0&&saved.VirtualLootSpeed<=2?saved.VirtualLootSpeed:0;
                 profilerPanel.MeasurementEnabled=saved.PerformanceGraph;
                 SetRecorderMode(saved.RecorderMode);
@@ -62,7 +64,7 @@ namespace LuaActions { public sealed partial class MainForm {
                 var saved=new SavedSession { Script=editor.Text, File=currentFile, Character=game==null ? null : game.Title,
                     NativeData=nativeData.Checked, Tab=tabs.SelectedIndex, TabKey=CurrentTabKey(), ToolTab=toolTabs==null ? 0 : toolTabs.SelectedIndex, ToolTabKey=toolTabs==null ? "gameplay" : toolTabs.SelectedIndex==0 ? "gameplay" : toolTabs.SelectedIndex==1 ? "lua" : "alerts", Direction=routePanel.StairDirection, Floor=routePanel.StairFloor,
                     Insertion=routePanel.InsertionMode, Row=routePanel.SelectedRow, X=bounds.X,Y=bounds.Y,Width=bounds.Width,Height=bounds.Height,Maximized=WindowState==FormWindowState.Maximized };
-                saved.CompactLayoutVersion=2;saved.VirtualMouse=virtualClicks.Checked;saved.VirtualLootSpeed=virtualLootSpeed.SelectedIndex;saved.PerformanceGraph=profilerPanel.MeasurementEnabled;saved.RecorderMode=recorderMode;saved.OverlayEnabled=overlayEnabled.Checked; saved.OverlayX=overlay==null ? 12 : overlay.Offset.X; saved.OverlayY=overlay==null ? 12 : overlay.Offset.Y;
+                saved.CompactLayoutVersion=2;saved.VirtualMouse=virtualClicks.Checked;saved.BackgroundInput=backgroundInput.Checked;saved.VirtualLootSpeed=virtualLootSpeed.SelectedIndex;saved.PerformanceGraph=profilerPanel.MeasurementEnabled;saved.RecorderMode=recorderMode;saved.OverlayEnabled=overlayEnabled.Checked; saved.OverlayX=overlay==null ? 12 : overlay.Offset.X; saved.OverlayY=overlay==null ? 12 : overlay.Offset.Y;
                 string json=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(saved);
                 if (json==lastSessionJson) return;
                 string path=Path.Combine(root,"last-session.json"), temp=path+"."+Process.GetCurrentProcess().Id+".tmp";

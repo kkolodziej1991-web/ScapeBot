@@ -126,6 +126,7 @@ function World.lootStack(corpse, view) return yield({'lootStack', corpse, view})
 function World.moveCorpse(corpse, view, destination) return yield({'moveCorpse', corpse, view, destination}) end
 function World.step(key, minHealthPercent, stairs, explicitRouteDiagonal, emergencyLava) return yield({'step', key, minHealthPercent or 40, stairs or false, explicitRouteDiagonal or false, emergencyLava or false}) end
 function World.rightClickPlayer() return yield({'rightClickPlayer'}) end
+function World.ropeUp(itemId, minHealthPercent) return yield({'ropeUp', itemId, minHealthPercent or 40}) end
 function World.healing(enabled, key, threshold, cooldown, stopThreshold) return yield({'healing', enabled, key or '2', threshold or 50, cooldown or 1000, stopThreshold or 40}) end
 function World.runeHealing(enabled, rune, threshold, cooldown, stopThreshold, key, manaAbove) return yield({'runeHealing', enabled, rune, threshold or 50, cooldown or 1000, stopThreshold or 40, key, manaAbove}) end
 function World.food(enabled, itemName, interval, allowed) return yield({'food', enabled, itemName or 'brown mushroom', interval or 60000, allowed or false}) end
@@ -173,7 +174,7 @@ print = bot.log
         static string ProfileCategory(string action) {
             switch(action) {
                 case "world":case "tile":case "containers":case "player":case "memoryRead":case "clientInfo":return "Read";
-                case "step":case "rightClickPlayer":case "walkTo":return "Movement";
+                case "step":case "rightClickPlayer":case "ropeUp":case "walkTo":return "Movement";
                 case "selectTarget":case "acquireTarget":case "cast":return "Targeting";
                 case "loot":case "lootStack":case "skin":case "moveCorpse":case "sortLoot":case "cancelLoot":case "gameplayLootReady":return "Loot";
                 case "healing":case "runeHealing":case "manaPotion":case "food":return "Healing";
@@ -393,7 +394,7 @@ end",null,"runtime profiling hooks");
                             catch(Exception e) { if(!debugFailureLogged) { log("Debug map unavailable: "+e.Message); debugFailureLogged=true; } }
                         }
                         reply=DynValue.Nil; break;
-                    case "world": case "tile": case "now": case "containers": case "sortLoot": case "gameplayLootReady": case "cancelLoot": case "skin": case "loot": case "lootStack": case "moveCorpse": case "step": case "rightClickPlayer":case "selectTarget":case "acquireTarget":case "combatWait":
+                    case "world": case "tile": case "now": case "containers": case "sortLoot": case "gameplayLootReady": case "cancelLoot": case "skin": case "loot": case "lootStack": case "moveCorpse": case "step": case "rightClickPlayer":case "ropeUp":case "selectTarget":case "acquireTarget":case "combatWait":
                         reply = WorldAction(action, args, script, token); break;
                     case "wait":
                         // Count real elapsed time, including healing and timer

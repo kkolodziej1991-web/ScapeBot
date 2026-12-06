@@ -74,6 +74,13 @@ namespace LuaActions
                 if(form.Selection==null || form.Selection.Count!=1 || form.Selection[0].Id!=3071)throw new Exception("Backpack selection UI did not return the rechecked item");
             }
             Console.WriteLine("PASS: backpack item picker displays slots/names/counts and confirms by read-only recheck");
+            using(var form=new BackpackLootForm("rope/tool",delegate(bool names){return Sample();},new HashSet<int>(),true)) {
+                form.Show();var timeout=System.Diagnostics.Stopwatch.StartNew();Application.DoEvents();form.Present(Sample());form.SelectFirstForTest();Application.DoEvents();
+                using(var image=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save(Path.Combine(root,"rope-tool-picker-ui-smoke.png"));}
+                var task=form.ConfirmForTest();while(!task.IsCompleted&&timeout.ElapsedMilliseconds<5000){Application.DoEvents();System.Threading.Thread.Sleep(10);}task.GetAwaiter().GetResult();
+                if(form.Selection==null||form.Selection.Count!=1||form.Selection[0].Id!=3071)throw new Exception("Rope tool picker did not return exactly one verified item.");
+            }
+            Console.WriteLine("PASS: rope tool picker confirms one item without moving it or sending game input");
         }
     }
 }

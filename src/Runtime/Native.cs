@@ -34,6 +34,11 @@ namespace LuaActions
         [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Point point);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+        internal static bool UnfocusedWindowAvailable(IntPtr window,int pid) {
+            try{return Matches(window,pid)&&IsWindowVisible(window)&&!IsIconic(window)&&Bounds(window).Width>=100&&Bounds(window).Height>=100;}
+            catch(InvalidOperationException){return false;}
+        }
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
@@ -64,16 +69,17 @@ namespace LuaActions
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Game window did not acknowledge mouse message.");
             }
         }
-        internal static VirtualMouse VirtualMouseFor(IntPtr window,Action check,CancellationToken token) {
+        internal static VirtualMouse VirtualMouseFor(IntPtr window,Action check,CancellationToken token,bool background=false,int pid=0) {
             Rectangle bounds=Bounds(window);
             return new VirtualMouse(delegate(uint message,Point target,uint buttons){
                 Point relative=new Point(target.X-bounds.X,target.Y-bounds.Y);
                 bool abort=relative==new Point(32766,32766)&&(message==0x200||message==0x202||message==0x205);
                 if(!new Rectangle(Point.Empty,bounds.Size).Contains(relative)&&!abort)throw new InvalidOperationException("Virtual mouse point outside client.");
+                if(background&&!Matches(window,pid))throw new InvalidOperationException("The selected game process changed.");
                 WindowMouse(window,message,message==0x20A?target:relative,buttons);
-            },delegate{Point desktop;if(!GetCursorPos(out desktop))throw new InvalidOperationException("Cannot read desktop cursor.");return desktop;},
-                delegate(Point target){if(!Owns(window,target))throw new InvalidOperationException("Virtual mouse point is covered.");},check,CheckControls,
-                delegate{if(GetForegroundWindow()==window)Key(27,10,CancellationToken.None);},delegate(int ms){ActionWaitScope.Wait(ms,token);},new Point(bounds.X+32766,bounds.Y+32766));
+            },delegate{if(background)return Point.Empty;Point desktop;if(!GetCursorPos(out desktop))throw new InvalidOperationException("Cannot read desktop cursor.");return desktop;},
+                delegate(Point target){if(!background&&!Owns(window,target))throw new InvalidOperationException("Virtual mouse point is covered.");},check,delegate{if(!background)CheckControls();},
+                delegate{if(background)WindowKeyboard.Send(window,pid,new[]{27},10,delegate{if(!Matches(window,pid))throw new InvalidOperationException("Game process changed.");},CancellationToken.None);else if(GetForegroundWindow()==window)Key(27,10,CancellationToken.None);},delegate(int ms){ActionWaitScope.Wait(ms,token);},new Point(bounds.X+32766,bounds.Y+32766));
         }
         public static bool StopHeld { get { return (GetAsyncKeyState(0x77) & 0x8000) != 0; } }
         public static Rectangle Bounds(IntPtr handle)
@@ -314,42 +320,47 @@ namespace LuaActions
         public bool CanDrag {get {return Native.VerifiedDragAvailable;}}
         readonly IntPtr window;
         readonly int pid;
-        readonly bool virtualClicks;readonly bool fastRunes;
+        readonly bool virtualClicks;readonly bool fastRunes;readonly bool background;readonly Action backgroundGuard;
         readonly VirtualLootSpeed virtualLootSpeed;
         readonly Rectangle bounds;
         readonly bool instantContainers,variedContainers,restoreCursor;readonly int actionDelayMs;
-        public LiveSink(IntPtr window, int pid,bool instantContainers=false,bool variedContainers=false,bool restoreCursor=false,int actionDelayMs=0,bool virtualClicks=false,VirtualLootSpeed virtualLootSpeed=VirtualLootSpeed.Normal,bool fastRunes=false) { this.fastRunes=fastRunes;this.window = window; this.pid = pid;this.instantContainers=instantContainers;this.variedContainers=variedContainers;this.restoreCursor=restoreCursor;this.actionDelayMs=actionDelayMs;this.virtualClicks=virtualClicks;this.virtualLootSpeed=virtualClicks?virtualLootSpeed:VirtualLootSpeed.Normal; bounds = Native.Bounds(window); }
+        public LiveSink(IntPtr window, int pid,bool instantContainers=false,bool variedContainers=false,bool restoreCursor=false,int actionDelayMs=0,bool virtualClicks=false,VirtualLootSpeed virtualLootSpeed=VirtualLootSpeed.Normal,bool fastRunes=false,bool background=false,Action backgroundGuard=null) { this.background=background;this.backgroundGuard=backgroundGuard;this.fastRunes=fastRunes;this.window = window; this.pid = pid;this.instantContainers=instantContainers;this.variedContainers=variedContainers;this.restoreCursor=restoreCursor;this.actionDelayMs=actionDelayMs;this.virtualClicks=virtualClicks||background;this.virtualLootSpeed=virtualClicks?virtualLootSpeed:VirtualLootSpeed.Normal; bounds = Native.Bounds(window); }
+        void CheckControls(){if(!background)Native.CheckControls();}
+        void CheckInput(){Check();if(background&&backgroundGuard!=null)backgroundGuard();}
         public Size ClientSize { get { return bounds.Size; } }
-        void IVerifiedContainerScrollSink.ScrollContainer(Point point,int delta,Action verify,CancellationToken token){Check();Native.CheckControls();token.ThrowIfCancellationRequested();if(!new Rectangle(Point.Empty,bounds.Size).Contains(point))throw new InvalidOperationException("Scroll point outside the client.");Point target=new Point(bounds.X+point.X,bounds.Y+point.Y);if(virtualClicks){Virtual(token).Scroll(target,delta,verify,token);return;}MouseAction(target,delegate{Native.ScrollContainer(window,target,delta,Check,verify,token);},token);}
-        VirtualMouse Virtual(CancellationToken token) {if(actionDelayMs>0)ActionWaitScope.Wait(actionDelayMs,token);Check();Native.CheckControls();token.ThrowIfCancellationRequested();return Native.VirtualMouseFor(window,Check,token);}
+        void IVerifiedContainerScrollSink.ScrollContainer(Point point,int delta,Action verify,CancellationToken token){CheckInput();CheckControls();token.ThrowIfCancellationRequested();if(!new Rectangle(Point.Empty,bounds.Size).Contains(point))throw new InvalidOperationException("Scroll point outside the client.");Point target=new Point(bounds.X+point.X,bounds.Y+point.Y);Action guarded=delegate{CheckInput();verify();};if(virtualClicks){Virtual(token).Scroll(target,delta,guarded,token);return;}MouseAction(target,delegate{Native.ScrollContainer(window,target,delta,Check,guarded,token);},token);}
+        VirtualMouse Virtual(CancellationToken token) {if(actionDelayMs>0)ActionWaitScope.Wait(actionDelayMs,token);Check();CheckControls();token.ThrowIfCancellationRequested();return Native.VirtualMouseFor(window,Check,token,background,pid);}
         public Bitmap Capture(Rectangle relative) { Check(); return Native.Capture(window, pid, relative); }
         public bool TryCancelWalk()
         {
             try
             {
-                if (!Native.Matches(window, pid) || Native.GetForegroundWindow() != window || Native.Bounds(window) != bounds) return false;
-                Native.CheckControls(); Native.Key(27, 20, CancellationToken.None); return true;
+                if (!Native.Matches(window, pid) || (!background&&Native.GetForegroundWindow() != window) || Native.Bounds(window) != bounds) return false;
+                if(background&&backgroundGuard!=null)backgroundGuard();
+                CheckControls();if(background)WindowKeyboard.Send(window,pid,new[]{27},20,delegate{if(!Native.Matches(window,pid))throw new InvalidOperationException("Game process changed.");},CancellationToken.None);else Native.Key(27,20,CancellationToken.None);return true;
             }
             catch { return false; }
         }
         public void Check()
         {
             if (Native.StopHeld) throw new OperationCanceledException();
-            if (!Native.Matches(window, pid) || Native.GetForegroundWindow() != window) throw new InvalidOperationException("Spielfokus verloren; Sitzung gestoppt.");
+            if(background&&!Native.UnfocusedWindowAvailable(window,pid))throw new BackgroundInputUnavailableException("Unfocused hunt paused: game window unavailable or minimized.");
+            if (!Native.Matches(window, pid) || (!background&&Native.GetForegroundWindow() != window)) throw new InvalidOperationException("Spielfokus verloren; Sitzung gestoppt.");
             if (Native.Bounds(window) != bounds) throw new InvalidOperationException("Fenster verschoben oder skaliert; Sitzung gestoppt.");
         }
         public void Key(string key, int holdMs, CancellationToken token)
         {
-            Check(); Native.CheckControls(); token.ThrowIfCancellationRequested(); Native.Key(Native.ParseKey(key), holdMs, token);
+            CheckInput(); CheckControls(); token.ThrowIfCancellationRequested();if(background)WindowKeyboard.Send(window,pid,new[]{Native.ParseKey(key)},holdMs,Check,token);else Native.Key(Native.ParseKey(key),holdMs,token);
         }
         void ISkinActivationSink.ActivateSkin(string key,int hold,CancellationToken token) {
+            if(background){Key(key,hold,token);return;}
             if(virtualClicks&&virtualLootSpeed!=VirtualLootSpeed.Normal)Native.VirtualSkinKey(window,Native.ParseKey(key),VirtualLootTiming.Hold(virtualLootSpeed,hold),Check,token);
             else Key(key,hold,token);
         }
         public void Chord(string horizontal, string vertical, int holdMs, CancellationToken token)
         {
-            Check(); Native.CheckControls(); token.ThrowIfCancellationRequested();
-            Native.Chord(Native.ParseKey(horizontal), Native.ParseKey(vertical), holdMs, token);
+            CheckInput(); CheckControls(); token.ThrowIfCancellationRequested();
+            if(background)WindowKeyboard.Send(window,pid,new[]{Native.ParseKey(horizontal),Native.ParseKey(vertical)},holdMs,Check,token);else Native.Chord(Native.ParseKey(horizontal),Native.ParseKey(vertical),holdMs,token);
         }
         public void Click(int x, int y, string button, CancellationToken token)
         { ClickCore(x,y,button,25,token,null,true); }
@@ -361,7 +372,7 @@ namespace LuaActions
         bool IVerifiedClickSink.CanVerifyClicks {get{return true;}}
         void IVerifiedClickSink.ClickVerified(Point point,VerifiedClickKind kind,Action verifyBeforePress,CancellationToken token) {
             if(verifyBeforePress==null)throw new ArgumentNullException("verifyBeforePress");
-            if(kind==VerifiedClickKind.AlchemyStart){Check();Native.CheckControls();token.ThrowIfCancellationRequested();if(point.X<0||point.Y<0||point.X>=bounds.Width||point.Y>=bounds.Height)throw new ArgumentException("Alchemy click is outside the game window.");Point target=new Point(bounds.X+point.X,bounds.Y+point.Y);if(virtualClicks){var clock=Stopwatch.StartNew();Virtual(token).DoubleRight(target,verifyBeforePress,delegate{return clock.ElapsedMilliseconds;},token);return;}MouseAction(target,delegate{Native.DoubleRightClick(window,target,Check,verifyBeforePress,token);},token);return;}
+            if(kind==VerifiedClickKind.AlchemyStart){CheckInput();CheckControls();token.ThrowIfCancellationRequested();if(point.X<0||point.Y<0||point.X>=bounds.Width||point.Y>=bounds.Height)throw new ArgumentException("Alchemy click is outside the game window.");Point target=new Point(bounds.X+point.X,bounds.Y+point.Y);if(virtualClicks){var clock=Stopwatch.StartNew();Virtual(token).DoubleRight(target,verifyBeforePress,delegate{return clock.ElapsedMilliseconds;},token);return;}MouseAction(target,delegate{Native.DoubleRightClick(window,target,Check,verifyBeforePress,token);},token);return;}
             bool quickRune=fastRunes&&VerifiedInput.IsRune(kind);
             bool fast=VerifiedInput.UsesLootTiming(kind);
             ClickCore(point.X,point.Y,VerifiedInput.Button(kind),quickRune?8:VerifiedInput.HoldMs(kind),token,verifyBeforePress,fast,kind==VerifiedClickKind.TargetAttack,quickRune);
@@ -369,7 +380,8 @@ namespace LuaActions
         void ClickCore(int x,int y,string button,int holdMs,CancellationToken token,Action verifyBeforePress=null,bool accelerate=false,bool verifyRelease=false,bool quickRune=false)
         {
             if(button!="left" && button!="right")throw new ArgumentException("Unknown mouse button.");
-            Check(); Native.CheckControls(); token.ThrowIfCancellationRequested();
+            CheckInput(); CheckControls(); token.ThrowIfCancellationRequested();
+            if(background){var verify=verifyBeforePress;verifyBeforePress=delegate{if(verify!=null)verify();CheckInput();};}
             if (x < 0 || y < 0 || x >= bounds.Width || y >= bounds.Height) throw new ArgumentException("Klick liegt ausserhalb des Spielfensters.");
             Point target=new Point(bounds.X+x,bounds.Y+y);
             if(virtualClicks){Virtual(token).Click(target,button=="right",instantContainers?Math.Min(holdMs,25):holdMs,verifyBeforePress,token,quickRune?VirtualLootSpeed.Fast:accelerate?virtualLootSpeed:VirtualLootSpeed.Normal,verifyRelease?verifyBeforePress:null);return;}
@@ -378,23 +390,23 @@ namespace LuaActions
         public bool Drag(int x,int y,int toX,int toY,Func<bool> validate,CancellationToken token)
         {
             token.ThrowIfCancellationRequested();if(!CanDrag)return false;
-            Check(); Native.CheckControls(); token.ThrowIfCancellationRequested();
+            Check(); CheckControls(); token.ThrowIfCancellationRequested();
             var area=new Rectangle(Point.Empty,bounds.Size);
             if(!area.Contains(x,y) || !area.Contains(toX,toY)) throw new ArgumentException("Ziehpunkt ausserhalb des Spielfensters.");
             return Native.Drag(window,new Point(bounds.X+x,bounds.Y+y),new Point(bounds.X+toX,bounds.Y+toY),Check,validate,token);
         }
         bool IVerifiedContainerDragSink.DragContainer(Point from,Point to,ContainerDragCheck guard,Func<bool> validate,CancellationToken token) {
-            Check();Native.CheckControls();token.ThrowIfCancellationRequested();
+            CheckInput();CheckControls();token.ThrowIfCancellationRequested();
             if(!new Rectangle(Point.Empty,bounds.Size).Contains(from) || !new Rectangle(Point.Empty,bounds.Size).Contains(to))throw new InvalidOperationException("Lootpunkt ausserhalb des Clients.");
             Point start=new Point(bounds.X+from.X,bounds.Y+from.Y),end=new Point(bounds.X+to.X,bounds.Y+to.Y);
-            if(virtualClicks){if(guard==null)throw new ArgumentNullException("guard");return Virtual(token).Drag(start,end,delegate{return guard.Verify()&&validate();},instantContainers,token,virtualLootSpeed);}
+            if(virtualClicks){if(guard==null)throw new ArgumentNullException("guard");return Virtual(token).Drag(start,end,delegate{CheckInput();return guard.Verify()&&validate();},instantContainers,token,virtualLootSpeed);}
             bool sent=false;MouseAction(end,delegate{sent=Native.DragContainer(window,start,end,Check,guard,validate,token,instantContainers,variedContainers);},token,start);return sent;
         }
         bool IVerifiedGroundDragSink.DragGround(Point from,Point to,GroundDragCheck guard,Func<bool> validate,CancellationToken token) {
-            Check();Native.CheckControls();token.ThrowIfCancellationRequested();
+            CheckInput();CheckControls();token.ThrowIfCancellationRequested();
             if(guard==null || !new Rectangle(Point.Empty,bounds.Size).Contains(from) || !new Rectangle(Point.Empty,bounds.Size).Contains(to))return false;
             Point start=new Point(bounds.X+from.X,bounds.Y+from.Y),end=new Point(bounds.X+to.X,bounds.Y+to.Y);
-            if(virtualClicks)return Virtual(token).Drag(start,end,delegate{return guard.Verify()&&validate();},false,token,virtualLootSpeed);
+            if(virtualClicks)return Virtual(token).Drag(start,end,delegate{CheckInput();return guard.Verify()&&validate();},false,token,virtualLootSpeed);
             bool sent=false;MouseAction(end,delegate{sent=Native.DragVerified(window,start,end,Check,guard.Verify,validate,token);},token,start);return sent;
         }
     }

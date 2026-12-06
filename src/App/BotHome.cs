@@ -6,7 +6,6 @@ namespace LuaActions {
         readonly Label identity=TextLabel(12,FontStyle.Bold),readiness=TextLabel(10,FontStyle.Regular),activity=TextLabel(9,FontStyle.Regular),protection=TextLabel(9,FontStyle.Regular);
         readonly Button skill;
         readonly FlowLayoutPanel panel;
-        readonly ToolTip tips=new ToolTip();
         DebugMapFrame observation;
         public BotHome(Control profileActions,Control inputOptions,Action hunt,Action skillAction,Action pauseAction,Action stopAction,Action huntSetup,Action routeSetup,Action lootSetup,Action skillSetup,Action tools,Control quickSettings=null,Action healingSetup=null) {
             Dock=DockStyle.Fill;Padding=new Padding(8);AutoScroll=true;BackColor=Color.FromArgb(246,248,251);Font=new Font("Segoe UI",9);
@@ -34,7 +33,6 @@ namespace LuaActions {
         public void RefreshState(string profile,int points,string loot,string state,bool canStart,bool running,bool canPause,bool huntProfile=true,bool paused=false){
             Set(identity,profile+"\n"+points+" route points");skill.Enabled=canStart;
             Set(activity,running&&!paused&&observation!=null?"HP "+observation.Health+"/"+observation.MaxHealth+"  | Mana "+observation.Mana+"  | Waypoint "+observation.RouteIndex+"\n"+(String.IsNullOrEmpty(observation.WaitReason)?observation.Action:observation.WaitReason):state);
-            tips.SetToolTip(activity,loot+"\n"+(observation==null?"":observation.SelectedLootBlockedReason));
         }
         public void SetObservation(DebugMapFrame frame){observation=frame;}
         public void SetProtection(string text,bool warning){Set(protection,text);protection.Visible=warning;}
@@ -44,6 +42,5 @@ namespace LuaActions {
 internal static void Test(){int routes=0;using(var form=new Form())using(var home=new BotHome(new FlowLayoutPanel(),new FlowLayoutPanel(),delegate{},delegate{},delegate{},delegate{},delegate{},delegate{routes++;},delegate{},delegate{},delegate{})){form.ClientSize=new Size(760,650);form.Controls.Add(home);form.Show();Application.DoEvents();var setup=(GroupBox)home.panel.Controls[2];((Button)setup.Controls[0].Controls[0]).PerformClick();if(routes!=1)throw new Exception("Route setup navigation failed.");home.CheckLayout();form.Close();}Console.WriteLine("PASS: guided Home navigation and layout");}
 #endif
 
-        protected override void Dispose(bool disposing){if(disposing)tips.Dispose();base.Dispose(disposing);}
     }
 }

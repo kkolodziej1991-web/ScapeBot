@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Threading;
 
 namespace LuaActions {
-    internal enum VerifiedClickKind { ContainerOpen, ContainerClose, ContainerBack, RuneUse, RuneSelf,RuneSelfMoving, FoodUse, AlchemyStart,TargetAttack }
+    internal enum VerifiedClickKind { ContainerOpen, ContainerClose, ContainerBack, RuneUse, RuneSelf,RuneSelfMoving, FoodUse, AlchemyStart,TargetAttack,ToolUse,ToolTarget }
     internal sealed class InputTargetChangedException : InvalidOperationException {
         public InputTargetChangedException(string message,Exception cause) : base(message,cause) { }
     }
@@ -21,8 +21,8 @@ namespace LuaActions {
         }
         internal static string Button(VerifiedClickKind kind) {
             switch(kind) {
-                case VerifiedClickKind.ContainerOpen: case VerifiedClickKind.RuneUse: case VerifiedClickKind.FoodUse: case VerifiedClickKind.AlchemyStart:case VerifiedClickKind.TargetAttack: return "right";
-                case VerifiedClickKind.ContainerClose: case VerifiedClickKind.ContainerBack: case VerifiedClickKind.RuneSelf:case VerifiedClickKind.RuneSelfMoving: return "left";
+                case VerifiedClickKind.ContainerOpen: case VerifiedClickKind.RuneUse: case VerifiedClickKind.FoodUse: case VerifiedClickKind.AlchemyStart:case VerifiedClickKind.TargetAttack:case VerifiedClickKind.ToolUse: return "right";
+                case VerifiedClickKind.ContainerClose: case VerifiedClickKind.ContainerBack: case VerifiedClickKind.RuneSelf:case VerifiedClickKind.RuneSelfMoving:case VerifiedClickKind.ToolTarget: return "left";
                 default: throw new ArgumentOutOfRangeException("kind");
             }
         }

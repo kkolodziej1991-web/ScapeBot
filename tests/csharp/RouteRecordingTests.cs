@@ -21,6 +21,7 @@ namespace LuaActions {
             stairs.Transitions[0].Action="F2";Check(Reject(delegate{stairs.Build();}),"up-only tool actions cannot be used for a down transition");
             var up=new RouteRecorder();up.Observe(P(100));up.Observe(P(101));up.Observe(P(101,100,6));up.Transitions[0].Action="RIGHT_CLICK_UP";Check(up.Build()[1].Direction=="RIGHT_CLICK_UP","confirmed ladder/use action survives recording");
             up.Transitions[0].Action="F2";Check(up.Build()[1].Direction=="F2","confirmed existing F2 up action survives recording");
+            up.Transitions[0].Action="ROPE";up.RopeItemId=777;Check(up.Build()[1].Direction=="ROPE"&&up.Build()[1].ToolItemId==777,"confirmed rope action preserves the selected multi-tool while recording");
             string source="local p={\nroute={{x=90,y=90,z=7}}\n}\n-- keep settings and comments\n";
             string saved=RouteDocument.Read(source).Write(points);var restored=RouteDocument.Read(saved);Check(restored.Points.Count==points.Count&&restored.Points[1].Radius==2&&saved.Contains("keep settings and comments"),"flexible radius round-trips without changing the surrounding profile");
             Check(RouteDocument.Read(source).Points[0].Radius==0,"existing route points stay exact");

@@ -1,4 +1,4 @@
-param([ValidateSet('All','Input','UI','Performance','Project')][string]$Mode='All')
+param([ValidateSet('All','Input','UI','Performance','Project','Focus','Background')][string]$Mode='All')
 $ErrorActionPreference='Stop'
 & (Join-Path $PSScriptRoot 'Build.ps1') -Tests
 if($LASTEXITCODE -ne 0){throw 'Test build failed.'}

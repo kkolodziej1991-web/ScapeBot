@@ -21,6 +21,20 @@ Die Startdatei baut die Anwendung mit dem vorhandenen Windows-Compiler. Ein .NET
 
 **More > Undo last route clear** nimmt das letzte Leeren der aktuellen Route zurück. Eigene Lua-Skripte können weiterhin ausdrücklich über **Tools > Lua > Run Lua live** ausgeführt werden; der gewöhnliche Hunt-Start bleibt an eine eingerichtete Route gebunden.
 
+## Experimental unfocused hunts
+
+For melee looting, enable **Hunt > Loot / Skin > Loot killed mobs before selecting the next target**. Adjacent accessible corpses and their open loot transactions take priority over acquiring another monster. Healing and emergency recovery still win; blocked or deferred corpses do not block combat. This option is separate from looting before continuing the route and is saved with the hunt settings.
+
+On **Home**, under **View calibration & input**, enable **Unfocused hunt (experimental, not minimized)** before starting a hunt. This enables window-directed mouse input and native client data. Start the hunt, then use another application while leaving the game window open and non-minimized. **F8** stops; the bot's Pause / Resume controls remain available. Minimized or unavailable clients and an open game chat input pause background input. Close the game chat and restore the window before resuming; restart after changing its size or position.
+
+This mode currently supports native-data Hunts. Calibrate with the game in the foreground first. Window-directed keys and mouse messages have isolated Windows-window tests; acceptance by the game and actual background combat still require a live trial.
+
+## Rope / multi-tool floor changes
+
+On **Cavebot**, open **Floor changes / special steps**, then **Choose rope/tool...**. Select one rope or multi-tool (such as a sneaky stabber of eliteness) from an open backpack. Stand on the rope spot and choose **+ Rope up**. Keep the tool visible in an open backpack during replay. The bot right-clicks the selected item, then left-clicks the tile under the character and waits for an observed move up one floor.
+
+To convert an existing F2 point, select the tool first, then change that row's **Action** to **ROPE**, keeping its destination one floor above. For recorded routes, select the tool before opening **Record route...**, and confirm the corresponding floor change as **ROPE** before applying. Each rope point saves its own item choice.
+
 ## Mehrere Bot-Fenster und private Daten
 
 Beim Start aus dem Repository liegen Einstellungen, Logs und persönliche Routen unter `.local/workspaces/`. Ein zweites gleichzeitig gestartetes Fenster erhält einen freien, eigenen Arbeitsbereich (`default-2` usw.). Gezielter Start: `Start.ps1 -Profile knight` oder `Start.ps1 -Profile mage`.

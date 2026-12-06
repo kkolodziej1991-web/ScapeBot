@@ -12,6 +12,8 @@ namespace LuaActions {
             public bool SimulateTransfer;public Point LastFrom,LastTo;public Action<Point,string> OnClick;
             public Action BeforeClickPress;public int ClickPresses,UiReads;
             public Action AfterClickPress;
+            public int WalkCancels;
+            public bool CancelWalkAllowed=true;
             public Fixture() {
                 Ui.Windows.Add(Window(3,18190,"Dead pirate","A0","A1",410,new[]{new ContainerItem {Id=42,Count=2,Slot=0,Instance="A2"}}));
                 Ui.Windows.Add(Window(5,2854,"Backpack","B0","B1",610,new ContainerItem[0]));
@@ -32,7 +34,7 @@ namespace LuaActions {
             public ContainerLootSink Sink(IWindowActionSink inner=null) {var result=new ContainerLootSink(inner ?? this,Read,Config);var copy=Read();result.Bind(copy.Windows[0].Container,copy.Windows[1].Container);return result;}
             public Size ClientSize {get{return new Size(800,600);}}
             public void Check(){}
-            public bool TryCancelWalk(){return true;}
+            public bool TryCancelWalk(){WalkCancels++;return CancelWalkAllowed;}
             public void Key(string key,int hold,CancellationToken token){throw new Exception("Unexpected key");}
             public void Click(int x,int y,string button,CancellationToken token){token.ThrowIfCancellationRequested();Clicks++;LastClick=new Point(x,y);if(OnClick!=null)OnClick(LastClick,button);else Closed=true;}
             public bool CanVerifyClicks {get{return true;}}

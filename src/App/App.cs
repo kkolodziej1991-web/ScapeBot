@@ -50,6 +50,7 @@ namespace LuaActions
         InstanceHotkeys instanceHotkeys;
         readonly CheckBox nativeData = new CheckBox { Text = "Client-Daten", AutoSize = true, Padding = new Padding(0, 5, 0, 0) };
         readonly CheckBox virtualClicks = new CheckBox { Text = "Virtual mouse input (experimental)", AutoSize = true };
+        readonly CheckBox backgroundInput=new CheckBox {Text="Unfocused hunt (experimental, not minimized)",AutoSize=true};
         readonly ComboBox virtualLootSpeed = new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,Width=100};
         readonly CheckBox calibrateView=new CheckBox {Text="Calibrate view (F6)",AutoSize=true};
         BotHome home;TabPage homeTab;Label profileLabel;
@@ -146,7 +147,7 @@ namespace LuaActions
             tabs = new AccentTabControl { Dock = DockStyle.Fill };
             routeTab = new TabPage("Cavebot"); var scriptTab = new TabPage("Lua");
             routePanel = new RoutePanel(delegate { return editor.Text; }, delegate(string text) { editor.Text = EditorText(text); }, ReadSelectedPlayer, Log);
-            routePanel.OpenExperimentalPlanner=OpenRoutePlanner;routePanel.OpenRecorder=OpenRouteRecorder;
+            routePanel.OpenExperimentalPlanner=OpenRoutePlanner;routePanel.OpenRecorder=OpenRouteRecorder;routePanel.ChooseRopeTool=ChooseRopeTool;
             huntSettings = new HuntSettingsPanel(delegate { return editor.Text; }, UpdateHuntSettingsText, Log,delegate { AdaptiveStore.Reset(root); Log("Alle Lerndaten zurueckgesetzt. Route unveraendert."); });
             settingsTab = new TabPage("Jagd"); settingsTab.Controls.Add(huntSettings);
             routeTab.Controls.Add(routePanel); scriptTab.Controls.Add(editor);
@@ -168,6 +169,8 @@ namespace LuaActions
             toolActions.Controls.Add(nativeData);
             var inputOptions=new FlowLayoutPanel {Dock=DockStyle.Fill,WrapContents=false};inputOptions.Controls.Add(virtualClicks);inputOptions.Controls.Add(new Label {Text="Loot speed",AutoSize=true,Padding=new Padding(8,5,0,0)});inputOptions.Controls.Add(virtualLootSpeed);inputOptions.Controls.Add(calibrateView);
             virtualClicks.Text="Virtual mouse input";
+            inputOptions.Controls.Add(backgroundInput);
+            backgroundInput.CheckedChanged+=delegate{if(backgroundInput.Checked){virtualClicks.Checked=true;nativeData.Checked=true;}UpdateButtons();};
             calibrateView.CheckedChanged+=delegate {UpdateCalibrationShortcut();};
             var toolsHeader=new TableLayoutPanel {Dock=DockStyle.Fill,RowCount=1,ColumnCount=1};toolsHeader.RowStyles.Add(new RowStyle(SizeType.Absolute,36));toolsHeader.Controls.Add(toolActions,0,0);
             toolsLayout.Controls.Add(toolsHeader,0,0);toolsLayout.Controls.Add(toolTabs,0,1);toolsTab.Controls.Add(toolsLayout);
@@ -577,10 +580,10 @@ namespace LuaActions
             pauseButton.Enabled=running && pauseSession!=null;
             pauseButton.Text=(pauseSession!=null && pauseSession.Requested ? "Resume" : "Pause")+(hotkey ? " / "+instanceHotkeys.Key(9) : "");
             routePanel.Enabled = !running&&!routeRecordingOpen; huntSettings.Enabled = !running; editor.ReadOnly = running;
-            preview.Enabled = !running && caveSetup == null && !routePlannerOpen && !routeRecordingOpen && !lootImportOpen; live.Enabled = !running && hotkey && games.SelectedItem is GameChoice && ((GameChoice)games.SelectedItem).Handle!=IntPtr.Zero && caveSetup == null && !routePlannerOpen && !routeRecordingOpen && !lootImportOpen;
-            if(skillingPanel!=null)skillingPanel.SetAvailable(live.Enabled);
-            if(gameplayTools!=null)gameplayTools.SetAvailable(live.Enabled);
-            bool taskReady=live.Enabled;
+            preview.Enabled = !running && caveSetup == null && !routePlannerOpen && !routeRecordingOpen && !lootImportOpen;
+            bool taskReady = !running && hotkey && games.SelectedItem is GameChoice && ((GameChoice)games.SelectedItem).Handle!=IntPtr.Zero && caveSetup == null && !routePlannerOpen && !routeRecordingOpen && !lootImportOpen;
+            if(skillingPanel!=null)skillingPanel.SetAvailable(taskReady);
+            if(gameplayTools!=null)gameplayTools.SetAvailable(taskReady);
             advancedLive.Enabled=taskReady;
             live.Enabled=taskReady&&(tabs.SelectedTab==skillingTab||routePanel.HasRoute&&routePanel.PointCount>0&&CalibrationIssue()==null);
             live.Text=tabs.SelectedTab==skillingTab ? "Start skilling" : "Start hunt";
@@ -589,6 +592,8 @@ namespace LuaActions
             restartButton.Enabled = caveSetup==null && !routePlannerOpen && !routeRecordingOpen && !lootImportOpen;
             dataButton.Enabled = !running && caveSetup == null; nativeData.Enabled = !running; virtualClicks.Enabled = !running;virtualLootSpeed.Enabled=!running&&virtualClicks.Checked;
             calibrateView.Enabled=!running&&caveSetup==null;
+            backgroundInput.Enabled=!running&&!routeRecordingOpen;
+            if(backgroundInput.Checked){virtualClicks.Enabled=false;nativeData.Enabled=false;}
             if(home!=null){var selected=games.SelectedItem as GameChoice;string file=String.IsNullOrEmpty(currentFile)?"Unsaved profile":Path.GetFileName(currentFile);profileLabel.Text=file;
                 string source=editor.Text;
                 if(source!=homeSettingsSource){homeSettingsSource=source;homeHuntProfile=HuntSettings.Supports(source);homeProtectionWarning=false;
@@ -737,7 +742,7 @@ namespace LuaActions
             try{
                 huntSettings.Commit();routePanel.Commit();var game=games.SelectedItem as GameChoice;if(game==null)throw new InvalidOperationException("Select a game client first.");
                 int pid=game.Pid;routeRecordingOpen=true;UpdateButtons();
-                var form=new RouteRecordingForm(delegate{var selected=games.SelectedItem as GameChoice;if(selected==null||selected.Pid!=pid)throw new InvalidOperationException("Recording stopped: selected client changed.");return ReadSelectedPlayer();},delegate{return editor.Text;},delegate(string next){editor.Text=EditorText(next);},Log,Shortcut(8));
+                var form=new RouteRecordingForm(delegate{var selected=games.SelectedItem as GameChoice;if(selected==null||selected.Pid!=pid)throw new InvalidOperationException("Recording stopped: selected client changed.");return ReadSelectedPlayer();},delegate{return editor.Text;},delegate(string next){editor.Text=EditorText(next);},Log,Shortcut(8),routePanel.RopeItemId);
                 routeRecorderWindow=form;form.FormClosed+=delegate{routeRecorderWindow=null;routeRecordingOpen=false;UpdateButtons();};form.Show(this);
             }catch(Exception e){routeRecordingOpen=false;UpdateButtons();Log(Error(e));}
         }
@@ -877,6 +882,24 @@ namespace LuaActions
             });
             worker.IsBackground=true;worker.Name="Corpse loot test";worker.Start();UpdateButtons();
         }
+        void ChooseRopeTool() {
+            if(worker!=null&&worker.IsAlive||routeRecordingOpen||lootImportOpen)return;
+            var selected=games.SelectedItem as GameChoice;if(selected==null)throw new InvalidOperationException("Select the logged-in game client first.");
+            int pid=selected.Pid;lootImportOpen=true;UpdateButtons();
+            try {
+                using(var picker=new BackpackLootForm("rope/tool",delegate(bool names) {
+                    using(var connection=new ClientData(pid)) {
+                        var result=new BackpackLootSnapshot {Pid=pid,Character=connection.Player().Name,Containers=connection.Containers()};
+                        if(names)try{result.Names=connection.ItemNames();}catch(Exception){result.Notice="Item names unavailable. Choose by backpack slot and enter its name.";}
+                        return result;
+                    }
+                },new HashSet<int>(),true)) {
+                    if(picker.ShowDialog(this)!=DialogResult.OK)return;
+                    var current=games.SelectedItem as GameChoice;if(current==null||current.Pid!=pid)throw new InvalidOperationException("Client changed. Select the rope/tool again.");
+                    var tool=picker.Selection[0];routePanel.SetRopeTool(tool.Id,tool.Name);Log("Rope/tool selected: "+tool.Name+". Stand on the rope spot and choose + Rope up.");
+                }
+            }finally{lootImportOpen=false;UpdateButtons();}
+        }
         ContainerSnapshot[] ReadToolContainers() {
             var game=games.SelectedItem as GameChoice;if(game==null)throw new InvalidOperationException("Select a logged-in client first.");
             using(var data=new ClientData(game.Pid))return data.Containers();
@@ -903,9 +926,11 @@ namespace LuaActions
             if (isLive && (!hotkey || game == null || game.Handle == IntPtr.Zero)) { Log("Select a game client; a shortcut set must be available."); return; }
             if (dataOnly && game == null) { Log("Bitte einen TibiaScape-Prozess waehlen."); return; }
             bool readClient = dataOnly || skilling || assistant || (isLive && nativeData.Checked);
-            bool useVirtualClicks = virtualClicks.Checked;
+            bool useBackgroundInput=isLive&&backgroundInput.Checked;
+            bool useVirtualClicks = virtualClicks.Checked||useBackgroundInput;
             var selectedLootSpeed=useVirtualClicks?(VirtualLootSpeed)Math.Max(0,virtualLootSpeed.SelectedIndex):VirtualLootSpeed.Normal;
             string source;try {source=skilling ? skillingPanel.Source() : editor.Text;}catch(Exception e){Log(Error(e));return;}
+            if(useBackgroundInput&&(!readClient||skilling||assistant||!HuntSettings.Supports(source))){Log("Experimental unfocused input currently supports native-data Hunts only.");return;}
             if(isLive&&!skilling&&!assistant&&HuntSettings.Supports(source)){try{var view=ViewCalibration.Read(source);if(view==null&&ViewCalibration.Required(source))throw new InvalidOperationException("Calibrate view on Home before using loot or skin clicks.");if(view!=null){string issue=view.Issue(Native.Bounds(game.Handle).Size);if(issue!=null)throw new InvalidOperationException(issue);}}catch(Exception error){Log(error.Message);runStatus=error.Message;UpdateButtons();return;}}
             LootSortSettings sortOptions=null;
             if(assistant)try {
@@ -933,9 +958,9 @@ namespace LuaActions
             cancel = new CancellationTokenSource(); var token = cancel.Token;
             sessionSkilling=skilling || assistant;sessionToolName=skilling ? "Skilling" : gameplayMode==1 ? "Loot sorter" : gameplayMode==2 ? "After-combat looter" : null;
             pauseSession=isLive && readClient && (skilling || assistant || HuntSettings.Supports(source)) ? new PauseSession(
-                delegate { return Native.GetForegroundWindow()==game.Handle; },
+                delegate { return useBackgroundInput?Native.UnfocusedWindowAvailable(game.Handle,game.Pid):Native.GetForegroundWindow()==game.Handle; },
                 delegate { return Native.StopHeld; },
-                delegate(string message) { runStatus=message.Replace("F9",Shortcut(9)); Log(runStatus); }, delegate { return Native.ControlsReleased; }) : null;
+                delegate(string message) { runStatus=message.Replace("F9",Shortcut(9)); Log(runStatus); }, delegate { return useBackgroundInput||Native.ControlsReleased; }) : null;
             var sessionPause=pauseSession;
             runStatus = dataOnly ? "DATEN: Echte Client-Werte lesen; STOPP beendet das Skript." : isLive ? "LIVE: Innerhalb von 15 Sekunden zum gewaehlten Spielfenster wechseln. Chat schliessen." : "TESTLAUF: Aktionen werden nur protokolliert.";
             Log(dataOnly ? "Verbinde mit Client PID " + game.Pid + " ..." : isLive ? "LIVE wartet auf das ausgewaehlte Spielfenster ..." : "TESTLAUF gestartet.");
@@ -962,7 +987,7 @@ namespace LuaActions
                     if (isLive)
                     {
                         var timeout = Stopwatch.StartNew();
-                        while (Native.GetForegroundWindow() != game.Handle)
+                        while (!useBackgroundInput&&Native.GetForegroundWindow() != game.Handle)
                         {
                             token.ThrowIfCancellationRequested();
                             if (Native.StopHeld) throw new OperationCanceledException();
@@ -970,12 +995,16 @@ namespace LuaActions
                             token.WaitHandle.WaitOne(25);
                         }
                         if (token.WaitHandle.WaitOne(400)) token.ThrowIfCancellationRequested();
-                        var liveSink = new LiveSink(game.Handle, game.Pid,virtualClicks:useVirtualClicks,virtualLootSpeed:selectedLootSpeed);
-                        if(useVirtualClicks)Log("Experimental virtual mouse input enabled: clicks, runes, container controls, verified drags and scrolling. Keyboard input and game-focus requirements remain active.");
+                        var liveSink = new LiveSink(game.Handle, game.Pid,virtualClicks:useVirtualClicks,virtualLootSpeed:selectedLootSpeed,background:useBackgroundInput,backgroundGuard:delegate {
+                            if(ChatTypingGuard.Active(((IGroundUiData)connection).GroundUi()))throw new BackgroundInputUnavailableException("Unfocused hunt paused: close the game's chat input, then Resume.");
+                        });
+                        if(useBackgroundInput)Log("Experimental unfocused hunt: keys and clicks target only the selected game window. Keep it open and non-minimized; F8 stops.");
+                        else if(useVirtualClicks)Log("Experimental virtual mouse input enabled: clicks, runes, container controls, verified drags and scrolling. Keyboard input and game-focus requirements remain active.");
                         if(useVirtualClicks)Log("Virtual loot/skin speed: "+selectedLootSpeed+". Max removes artificial gesture delays; transfers and skin results still require observation.");
                         sink=sessionPause==null ? (IActionSink)liveSink : new PausableSink(liveSink,sessionPause);
                         if (sessionPause==null) sink.Check();
                         runStatus=sessionPause==null ? "LIVE running. F8 stops; loss of focus ends the session." : "LIVE running. "+Shortcut(9)+" pauses; F8 stops; loss of focus pauses."; Log("LIVE gestartet.");
+                        if(useBackgroundInput)runStatus="LIVE running with experimental unfocused input. Keep the game non-minimized. F8 stops; "+Shortcut(9)+" pauses.";
                         if(assistant)Log(sessionToolName+" active; manual gameplay mode.");
                         else if(skilling)Log("Skilling aktiv: Zauberintervall und HP-Heilung.");
                         else if(lootOptions!=null && lootOptions.Enabled)Log("Item-Loot: zugewiesene Leichen-/Zielfenster; automatische Item-Plaetze und bestaetigter Eingang im Ziel.");

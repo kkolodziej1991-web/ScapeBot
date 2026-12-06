@@ -282,6 +282,7 @@ namespace LuaActions
             this.rune=rune; this.manaAbove=manaAbove; useRune=rune!=null;
         }
         public bool BlocksSpells { get { return low || now() < nextHeal || now()<spellCooldownUntil; } }
+        internal int ThresholdPercent {get{return threshold;}}
         public bool BlocksMovement { get { return (useRune && low && now()>=Math.Max(nextHeal,spellCooldownUntil)) || now()<runeSettleUntil; } }
         public void SpellSent() { spellCooldownUntil=now()+1000; }
         public bool WaitingForRecovery(PlayerSnapshot p, int stopThreshold)

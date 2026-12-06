@@ -182,6 +182,11 @@ namespace LuaActions
     // One native gesture per Tick. Combat/healing can run between verification reads.
     public sealed class SelectiveLootSession
     {
+        static readonly HashSet<string> OverlayFoodNames=new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "meat","ham","dragon ham","fish","saltwater fish","salmon","northern pike","rainbow trout","green perch",
+            "brown mushroom","white mushroom","red mushroom","dark mushroom","some mushrooms","mushroom",
+            "bread","roll","cheese","egg","apple","banana","orange","pear","melon","pumpkin","carrot","tomato","corncob","grapes","blueberry","blueberries","cherry","cherries","coconut","cookie","cookies"
+        };
         enum LootPhase { Idle, AwaitingOpen, SelectingItem, AwaitingFood, AwaitingTransfer, AwaitingClose, AwaitingChild, AwaitingParent, AwaitingCancelOpen, AwaitingCancelClose }
         sealed class ContainerFrame {
             public int Type; public string Name,Contents;
@@ -338,7 +343,7 @@ namespace LuaActions
             foreach(var item in c.Items) {
                 string itemName=config.ItemName(item.Id) ?? "item "+item.Id;
                 entries.Add(itemName+" x"+item.Count+(corpseFood.ContainsKey(item.Id) && !item.Container ? " [food direct]" : selected.Contains(item.Id) ? " [selected]" : " [not selected]"));
-                if(!item.Container && selected.Contains(item.Id)) {
+                if(!item.Container && selected.Contains(item.Id) && !corpseFood.ContainsKey(item.Id) && !OverlayFoodNames.Contains(itemName.Trim())) {
                     string alert=item.Count>1 ? itemName+" x"+item.Count : itemName;
                     if(!relevantItems.Contains(alert))relevantItems.Add(alert);
                 }

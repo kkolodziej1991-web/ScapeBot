@@ -16,8 +16,9 @@ namespace LuaActions
         public int Radius { get; set; }
         public int? ToZ { get; set; }
         public int TimeoutMs { get; set; }
+        public int ToolItemId { get; set; }
         internal static bool IsDiagonal(string value) { return value=="UP_LEFT" || value=="UP_RIGHT" || value=="DOWN_LEFT" || value=="DOWN_RIGHT"; }
-        public string Type { get { return String.IsNullOrEmpty(Direction) ? (Radius>0?"Walk corridor":"Wegpunkt") : IsDiagonal(Direction) ? "Diagonalschritt" : Direction=="F2" ? "Hoch per F2" : Direction=="RIGHT_CLICK_UP" ? "Hoch per Rechtsklick" : "Treppe"; } }
+        public string Type { get { return String.IsNullOrEmpty(Direction) ? (Radius>0?"Walk corridor":"Wegpunkt") : IsDiagonal(Direction) ? "Diagonalschritt" : Direction=="ROPE" ? "Rope up" : Direction=="F2" ? "Hoch per F2" : Direction=="RIGHT_CLICK_UP" ? "Hoch per Rechtsklick" : "Treppe"; } }
     }
     public sealed class RouteDocument
     {
@@ -51,7 +52,7 @@ namespace LuaActions
         static int EndOfTable(string text, int start)
         {
             int depth = 0;
-            var fields = new HashSet<string>(new[] { "x", "y", "z", "step", "transition", "key", "to", "toZ", "timeoutMs", "radius" });
+            var fields = new HashSet<string>(new[] { "x", "y", "z", "step", "transition", "key", "to", "toZ", "timeoutMs", "radius", "itemId" });
             for (int i = start; i < text.Length; i++)
             {
                 char c = text[i];
@@ -107,6 +108,7 @@ namespace LuaActions
                     var tr = transition.Table; var key = tr.Get("key");
                     if (key.Type != DataType.String) throw new ArgumentException("Treppenrichtung fehlt.");
                     p.Direction = key.String;
+                    if(!tr.Get("itemId").IsNil())p.ToolItemId=Coordinate(tr,"itemId",65535);
                     if (!tr.Get("timeoutMs").IsNil()) p.TimeoutMs = Coordinate(tr, "timeoutMs", 10000);
                     var to = tr.Get("to");
                     if (!to.IsNil())
@@ -125,12 +127,14 @@ namespace LuaActions
         {
             if (p.X < 0 || p.X > 65534 || p.Y < 0 || p.Y > 65534 || p.Z < 0 || p.Z > 15) throw new ArgumentException("Koordinaten ausserhalb der Karte.");
             if(p.Radius<0||p.Radius>3||(!String.IsNullOrEmpty(p.Direction)&&p.Radius!=0))throw new ArgumentException("Flexible radius must be 0-3 and actions must be exact.");
+            if(p.Direction=="ROPE" ? p.ToolItemId<1||p.ToolItemId>65535 : p.ToolItemId!=0)throw new ArgumentException("Rope up needs a selected rope/tool item; item IDs apply only to rope actions.");
             if (String.IsNullOrEmpty(p.Direction)) { if (p.ToZ.HasValue) throw new ArgumentException("Zieletage nur bei einer Treppe angeben."); return; }
             if(RoutePoint.IsDiagonal(p.Direction)) {if(p.ToZ.HasValue)throw new ArgumentException("Ein Diagonalschritt hat keine Ziel-Etage.");return;}
-            if (p.Direction != "UP" && p.Direction != "RIGHT" && p.Direction != "DOWN" && p.Direction != "LEFT" && p.Direction != "F2" && p.Direction != "RIGHT_CLICK_UP") throw new ArgumentException("Ungueltige Treppenrichtung.");
+            if (p.Direction != "UP" && p.Direction != "RIGHT" && p.Direction != "DOWN" && p.Direction != "LEFT" && p.Direction != "F2" && p.Direction != "RIGHT_CLICK_UP" && p.Direction != "ROPE") throw new ArgumentException("Ungueltige Treppenrichtung.");
             if (!p.ToZ.HasValue || p.ToZ < 0 || p.ToZ > 15 || Math.Abs(p.ToZ.Value - p.Z) != 1) throw new ArgumentException("Treppe muss genau eine Etage hoch oder runter fuehren.");
             if (p.Direction=="F2" && p.ToZ!=p.Z-1) throw new ArgumentException("F2 muss genau eine Etage hoch fuehren.");
             if (p.Direction=="RIGHT_CLICK_UP" && p.ToZ!=p.Z-1) throw new ArgumentException("Rechtsklick hoch muss genau eine Etage hoch fuehren.");
+            if (p.Direction=="ROPE" && p.ToZ!=p.Z-1) throw new ArgumentException("Rope up must go up exactly one floor.");
             if (p.TimeoutMs < 500 || p.TimeoutMs > 10000) throw new ArgumentException("Treppen-Timeout muss 500-10000 ms sein.");
         }
         public string Write(IList<RoutePoint> points)
@@ -143,7 +147,11 @@ namespace LuaActions
                 b.AppendFormat(CultureInfo.InvariantCulture, "        {{x={0}, y={1}, z={2}", p.X, p.Y, p.Z);
                 if(p.Radius>0)b.AppendFormat(CultureInfo.InvariantCulture, ", radius={0}",p.Radius);
                 if (RoutePoint.IsDiagonal(p.Direction)) b.AppendFormat(CultureInfo.InvariantCulture, ", step=\"{0}\"",p.Direction);
-                else if (!String.IsNullOrEmpty(p.Direction)) b.AppendFormat(CultureInfo.InvariantCulture, ", transition={{key=\"{0}\", toZ={1}, timeoutMs={2}}}", p.Direction, p.ToZ, p.TimeoutMs);
+                else if (!String.IsNullOrEmpty(p.Direction)) {
+                    b.AppendFormat(CultureInfo.InvariantCulture, ", transition={{key=\"{0}\", toZ={1}, timeoutMs={2}", p.Direction, p.ToZ, p.TimeoutMs);
+                    if(p.Direction=="ROPE")b.AppendFormat(CultureInfo.InvariantCulture, ", itemId={0}",p.ToolItemId);
+                    b.Append('}');
+                }
                 b.Append("},\r\n");
             }
             b.Append("        -- ROUTE END\r\n    }");

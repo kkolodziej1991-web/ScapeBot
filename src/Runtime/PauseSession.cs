@@ -68,6 +68,7 @@ namespace LuaActions
         void Guard(Action action) {
             pause.CheckInput();
             try { action(); }
+            catch (BackgroundInputUnavailableException e) {pause.RequestPause(e.Message);throw new PauseInterrupted();}
             catch (ControlsHeldException e) {if(looter!=null){looter.Yield();throw new LooterYieldException();} pause.RequestPause(e.Message); throw new PauseInterrupted(); }
             catch (CursorMovedException e) {if(looter!=null){looter.Yield();throw new LooterYieldException();} pause.RequestPause(e.Message); throw new PauseInterrupted(); }
             catch (InvalidOperationException) { pause.CheckInput(); throw; }

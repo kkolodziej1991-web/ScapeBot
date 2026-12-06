@@ -181,7 +181,7 @@ namespace LuaActions
     }
     public static class ExperimentalRoutePlanner
     {
-        static RoutePoint Copy(RoutePoint p) { return new RoutePoint { X=p.X,Y=p.Y,Z=p.Z,Direction=p.Direction,ToZ=p.ToZ,TimeoutMs=p.TimeoutMs }; }
+        static RoutePoint Copy(RoutePoint p) { return new RoutePoint { X=p.X,Y=p.Y,Z=p.Z,Direction=p.Direction,ToZ=p.ToZ,TimeoutMs=p.TimeoutMs,Radius=p.Radius,ToolItemId=p.ToolItemId }; }
         public static void ValidateArea(Rectangle area)
         {
             if(area.Width<2 || area.Height<2 || area.Width>128 || area.Height>128 || area.Left<PlannerFloor.OriginX || area.Top<PlannerFloor.OriginY || area.Right>PlannerFloor.OriginX+PlannerFloor.MapWidth || area.Bottom>PlannerFloor.OriginY+PlannerFloor.MapHeight)

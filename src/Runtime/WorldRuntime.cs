@@ -10,6 +10,8 @@ namespace LuaActions
         readonly Stopwatch worldClock = Stopwatch.StartNew();
         readonly PendingTargetSelection pendingTargetSelection=new PendingTargetSelection();
         PlayerSnapshot plannedPosition;
+        readonly RouteToolInput routeToolInput=new RouteToolInput();
+        long nextRouteToolLog;
         PositionStepper worldStepper;
         long corpseInputReadyAt;
         WorldSnapshot lastCombatObservation;
@@ -224,6 +226,19 @@ namespace LuaActions
                     failedStepFrom=mapBlockedFrom;failedStepKey=direction;failedStepTimeout=false;failedStepSequence++;
                 }
                 return DynValue.NewBoolean(advanced);
+            }
+            if (action == "ropeUp") {
+                sink.Check();CheckVitals(token);
+                if(healing!=null&&(healing.BlocksMovement||healing.BlocksSpells))return DynValue.False;
+                bool sent;string failure=null;
+                int minimumHealth=Math.Max(recoveryThreshold,Number(args,3,1,100));
+                if(healing!=null)minimumHealth=Math.Max(minimumHealth,healing.ThresholdPercent);
+                try {sent=routeToolInput.Use(client,sink,Number(args,2,1,65535),plannedPosition,minimumHealth,token);}
+                catch(PlayerSafetyException){throw;}
+                catch(InvalidOperationException error){sink.Check();sent=false;failure=error.Message;}
+                if(sent)log("Route: rope/tool activated and hole clicked; waiting for the observed floor change.");
+                else if(worldClock.ElapsedMilliseconds>=nextRouteToolLog){nextRouteToolLog=worldClock.ElapsedMilliseconds+3000;log("Route: "+(failure??routeToolInput.LastFailure));}
+                return DynValue.NewBoolean(sent);
             }
             if (action == "rightClickPlayer") {
                 var live = sink as IWindowActionSink;

@@ -71,3 +71,35 @@ p,s,w,enemy,c=fixture();w.targetId=17;s.focus={id=18,name='Old defense',z=7,prio
 w.creatures={enemy,{id=18,name='Other',kind='monster',healthPercent=100,x=100,y=103,z=7}}
 a=Hunt.next(p,s,w,100)
 check(s.focus.id==17 and not s.defensiveTargetId,'stale synthetic defense cannot restore a different target over a valid current attack')
+
+p,s,w,enemy,c=fixture()
+w.targetId=enemy.id
+Hunt.next(p,s,w,0)
+w.creatures[2]={id=18,name='Minotaur',kind='monster',healthPercent=100,x=101,y=100,z=7}
+w.targetId=0
+s.corpseHold=nil
+local held=Hunt.next(p,s,w,500)
+check(held.selectTarget and held.selectTarget.id==enemy.id and #held.fastTargets==1 and held.fastTargets[1]==enemy.id,'lost selection restores the first attacked creature even with a closer monster during looting')
+
+p,s,w,enemy,c=fixture()
+Hunt.next(p,s,w,100)
+local originalFocus=s.focus
+Hunt.next(p,s,w,300)
+check(s.focus==originalFocus,'repeated acquisition preserves the focus object and its retry history')
+local timeout=Hunt.next(p,s,w,4200)
+check(timeout.kind=='wait' and s.wallTargets[enemy.id] and not s.focus,'an unconfirmed target is deferred after four seconds')
+w.creatures[2]={id=18,name='Goblin',kind='monster',healthPercent=100,x=102,y=100,z=7}
+local alternate=Hunt.next(p,s,w,4300)
+check(alternate.selectTarget and alternate.selectTarget.id==18,'another monster can be selected after an unconfirmed target is deferred')
+
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true
+local first=Hunt.next(p,s,w,100)
+check(first.kind=='loot' and first.corpse==c and not first.selectTarget,'loot-first option opens adjacent killed mob before acquiring another monster')
+own(s,w,c)
+first=Hunt.next(p,s,w,200)
+check(first.kind=='loot' and first.corpse==c,'loot-first finishes the owned corpse before target acquisition')
+w.healingBlocksMovement=true
+check(Hunt.next(p,s,w,250).kind=='wait','healing still overrides loot-first')
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true
+c.retryAt=1000
+check(Hunt.next(p,s,w,100).selectTarget~=nil,'deferred corpses do not block combat in loot-first mode')

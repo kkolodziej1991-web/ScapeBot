@@ -8,7 +8,13 @@ namespace LuaActions {
                 if(mode=="UI"){App.SmokeTest(root);return 0;}
                 if(mode=="Performance"){WorldTests.Benchmark(root);return 0;}
                 if(mode=="Project"){ProjectTests.Run(root);return 0;}
-                VirtualMouseTests.Run();ContainerInputTests.Run();HealingSafetyTests.Run();
+                if(mode=="Background"){BackgroundInputTests.Run();return 0;}
+                if(mode=="Focus"){
+                    var runner=new Runner(new DataOnlySink(),Console.WriteLine,new CaveConfig(),null,Runner.LoadHuntLibrary(root));
+                    foreach(string test in new[]{"combat-first.lua","focus-target.lua","focus-pursuit.lua"})runner.Run(File.ReadAllText(Path.Combine(root,"tests",test)),System.Threading.CancellationToken.None);
+                    return 0;
+                }
+                VirtualMouseTests.Run();BackgroundInputTests.Run();ContainerInputTests.Run();HealingSafetyTests.Run();
                 if(mode=="Input")return 0;
                 ProjectTests.Run(root);
                 RuntimeProfilerTests.Run();RuntimeProfilerIntegrationTests.Run();RuntimeProfilerPanel.Test();RuntimeProfileStore.Test(root);

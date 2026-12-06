@@ -62,6 +62,7 @@ namespace LuaActions
         public int KiteDistance=3;
         public int LootDistance=3;
         public bool LootBeforeRoute;
+        public bool LootBeforeCombat;
         public bool PassableShortcuts=true;
         public bool EscapeForeignMonsters;
         public bool EscapePortalMonsters;
@@ -125,7 +126,7 @@ namespace LuaActions
             string literal = call.Groups[2].Value;
             // Only literal data reaches MoonSharp. No calls, indexing, operators or loops.
             var tokens = new Regex(@"\G(?:\s+|[{},=]|\d+|'[^'\\\r\n]*'|""[^""\\\r\n]*""|[A-Za-z_][A-Za-z_0-9]*)");
-            var names = new HashSet<string>(new[] { "skinTargets", "priorityTargets", "escapeForeignMonsters", "escapePortalMonsters", "safeMonsterNames", "spellBlockedTargets", "blockedTargets", "focusTarget", "priorityMinNearby", "focusPursuitMaxNearby", "focusPursuitRange", "greetPlayers", "diagonalWalking", "diagonalKiting", "kiteTowardLastWaypoint", "preferDiagonal", "lootBeforeRoute", "passableShortcuts", "lootDistance", "kiteDistance", "skinEnabled", "experimentalKiting", "experimentalAdaptive", "rounds", "roundDelayMs", "returnToStart", "attackRange", "attackSpells", "lightSpell", "onlyWhenNoMonsters", "healing", "manaPotion", "belowMana", "food", "itemName", "eatFromCorpses", "mode", "manaAbove", "rune", "runeX", "runeY", "selfX", "selfY", "width", "height", "itemId", "containerId", "containerType", "containerName", "slot", "autoSelf", "belowPercent", "enabled", "key", "mana", "cooldownMs", "intervalMs", "range", "minTargets", "highestHealth", "true", "false" });
+            var names = new HashSet<string>(new[] { "skinTargets", "priorityTargets", "escapeForeignMonsters", "escapePortalMonsters", "safeMonsterNames", "spellBlockedTargets", "blockedTargets", "focusTarget", "priorityMinNearby", "focusPursuitMaxNearby", "focusPursuitRange", "greetPlayers", "diagonalWalking", "diagonalKiting", "kiteTowardLastWaypoint", "preferDiagonal", "lootBeforeRoute", "lootBeforeCombat", "passableShortcuts", "lootDistance", "kiteDistance", "skinEnabled", "experimentalKiting", "experimentalAdaptive", "rounds", "roundDelayMs", "returnToStart", "attackRange", "attackSpells", "lightSpell", "onlyWhenNoMonsters", "healing", "manaPotion", "belowMana", "food", "itemName", "eatFromCorpses", "mode", "manaAbove", "rune", "runeX", "runeY", "selfX", "selfY", "width", "height", "itemId", "containerId", "containerType", "containerName", "slot", "autoSelf", "belowPercent", "enabled", "key", "mana", "cooldownMs", "intervalMs", "range", "minTargets", "highestHealth", "true", "false" });
             for (int at = 0; at < literal.Length;)
             {
                 var token = tokens.Match(literal, at);
@@ -149,7 +150,7 @@ namespace LuaActions
             }
             result.AttackRange=checked((int)Number(table,"attackRange",result.AttackRange));
             result.LootDistance=checked((int)Number(table,"lootDistance",3));
-            result.LootBeforeRoute=Flag(table,"lootBeforeRoute",false);
+            result.LootBeforeRoute=Flag(table,"lootBeforeRoute",false);result.LootBeforeCombat=Flag(table,"lootBeforeCombat",false);
             result.PassableShortcuts=Flag(table,"passableShortcuts",true);
             result.EscapeForeignMonsters=Flag(table,"escapeForeignMonsters",false);
             result.EscapePortalMonsters=Flag(table,"escapePortalMonsters",false);
@@ -306,6 +307,7 @@ namespace LuaActions
             }
             b.Append("    kiteDistance = "+KiteDistance+",\r\n");
             b.Append("    lootDistance = "+LootDistance+",\r\n");
+            b.Append("    lootBeforeCombat = "+(LootBeforeCombat ? "true" : "false")+",\r\n");
             b.Append("    lootBeforeRoute = "+(LootBeforeRoute ? "true" : "false")+",\r\n");
             b.Append("    passableShortcuts = "+Bool(PassableShortcuts)+",\r\n");
             b.Append("    escapeForeignMonsters = "+Bool(EscapeForeignMonsters)+",\r\n");
@@ -353,6 +355,7 @@ namespace LuaActions
         readonly NumericUpDown focusPursuitMaxNearby=Numeric(0,20,0,0),focusPursuitRange=Numeric(1,7,3,0);
         readonly TextBox priorityTargetNames=new TextBox {Width=430};
         readonly NumericUpDown lootDistance=Numeric(1,10,3,0);
+        readonly CheckBox lootBeforeCombat=new CheckBox {Text="Loot killed mobs before selecting the next target",AutoSize=true};
         readonly CheckBox lootBeforeRoute=new CheckBox { Text="Erreichbare Leichen zuerst looten; blockierte spaeter", AutoSize=true };
         readonly CheckBox passableShortcuts=new CheckBox { Text="Begehbare Bodenobjekte nutzen, wenn der Weg dadurch kuerzer ist", AutoSize=true, Checked=true };
         readonly CheckBox escapeForeignMonsters=new CheckBox { Text="Bei fremdem Monster zum ersten Wegpunkt zurueckziehen", AutoSize=true };
@@ -418,8 +421,8 @@ namespace LuaActions
             tips.SetToolTip(focusTarget,"Das festgehaltene fliehende Ziel bleibt bevorzugt, solange der eingestellte Gruppendruck nicht ueberschritten wird.");
             skinEnabled.CheckedChanged+=delegate { TryCommit(); };lootPage.Controls.Add(skinEnabled);
             var skinRow=new FlowLayoutPanel {AutoSize=true};Labelled(skinRow,"Skin-Monster:",skinTargets);lootPage.Controls.Add(skinRow);skinTargets.Validated+=delegate {TryCommit();};
-            var lootRow=new FlowLayoutPanel {AutoSize=true};Labelled(lootRow,"Reichweite:",lootDistance);lootPage.Controls.Add(lootRow);lootPage.Controls.Add(lootBeforeRoute);lootPage.Controls.Add(passableShortcuts);
-            lootDistance.ValueChanged+=delegate { TryCommit(); };lootBeforeRoute.CheckedChanged+=delegate { TryCommit(); };passableShortcuts.CheckedChanged+=delegate { TryCommit(); };
+            var lootRow=new FlowLayoutPanel {AutoSize=true};Labelled(lootRow,"Reichweite:",lootDistance);lootPage.Controls.Add(lootRow);lootPage.Controls.Add(lootBeforeRoute);lootPage.Controls.Add(lootBeforeCombat);lootPage.Controls.Add(passableShortcuts);
+            lootDistance.ValueChanged+=delegate { TryCommit(); };lootBeforeRoute.CheckedChanged+=delegate { TryCommit(); };lootBeforeCombat.CheckedChanged+=delegate {TryCommit();};passableShortcuts.CheckedChanged+=delegate { TryCommit(); };
             safety.Controls.Add(escapePortalMonsters);var escapeRow=new FlowLayoutPanel {AutoSize=true};escapeRow.Controls.Add(escapeForeignMonsters);Labelled(escapeRow,"Erlaubte Namen:",safeMonsterNames);safety.Controls.Add(escapeRow);
             tips.SetToolTip(escapePortalMonsters,"Portal-Monster und bestaetigte Gefahrenfelder loesen sofort den sicheren Rueckzug aus.");
             escapePortalMonsters.CheckedChanged+=delegate {TryCommit();};escapeForeignMonsters.CheckedChanged+=delegate {safeMonsterNames.Enabled=escapeForeignMonsters.Checked;TryCommit();};safeMonsterNames.Validated+=delegate {TryCommit();};
@@ -501,7 +504,7 @@ namespace LuaActions
                 focusTarget.Checked=s.FocusTarget;priorityTargetNames.Text=s.PriorityTargetNames ?? "";priorityMinNearby.Value=s.PriorityMinNearby;focusPursuitMaxNearby.Value=s.FocusPursuitMaxNearby;focusPursuitRange.Value=s.FocusPursuitRange;focusPursuitMaxNearby.Enabled=focusPursuitRange.Enabled=s.FocusTarget || !String.IsNullOrWhiteSpace(s.PriorityTargetNames); greetPlayers.Checked=s.GreetPlayers; diagonalWalking.Checked=s.DiagonalWalking; diagonalKiting.Checked=s.DiagonalKiting; kiteTowardLastWaypoint.Checked=s.KiteTowardLastWaypoint; experimentalAdaptive.Checked=s.ExperimentalAdaptive; experimentalKiting.Checked=s.ExperimentalKiting; diagonalKiting.Enabled=kiteTowardLastWaypoint.Enabled=s.ExperimentalKiting; kiteDistance.Value=s.KiteDistance; skinEnabled.Checked=s.SkinEnabled; unrestrictedSkin=s.SkinTargets==null;skinTargets.Text=s.SkinTargets ?? "";
                 attackRange.Value=s.AttackRange;
                 lootDistance.Value=s.LootDistance;
-                lootBeforeRoute.Checked=s.LootBeforeRoute;
+                lootBeforeRoute.Checked=s.LootBeforeRoute;lootBeforeCombat.Checked=s.LootBeforeCombat;
                 passableShortcuts.Checked=s.PassableShortcuts;
                 escapePortalMonsters.Checked=s.EscapePortalMonsters;escapeForeignMonsters.Checked=s.EscapeForeignMonsters;safeMonsterNames.Text=s.SafeMonsterNames ?? "";safeMonsterNames.Enabled=s.EscapeForeignMonsters;
                 lightEnabled.Checked=s.LightEnabled; lightOnlyWhenNoMonsters.Checked=s.LightOnlyWhenNoMonsters; lightKey.Text=s.LightKey; lightMana.Value=s.LightMana; lightSeconds.Value=s.LightSeconds;
@@ -531,7 +534,7 @@ namespace LuaActions
                 settings.HealingEnabled=healingEnabled.Checked; settings.HealingKey=healingKey.Text; settings.HealingPercent=(int)healingPercent.Value; settings.HealingSeconds=healingSeconds.Value;
                 settings.AttackRange=(int)attackRange.Value;
                 settings.LootDistance=(int)lootDistance.Value;
-                settings.LootBeforeRoute=lootBeforeRoute.Checked;
+                settings.LootBeforeRoute=lootBeforeRoute.Checked;settings.LootBeforeCombat=lootBeforeCombat.Checked;
                 settings.PassableShortcuts=passableShortcuts.Checked;
                 settings.EscapePortalMonsters=escapePortalMonsters.Checked;settings.EscapeForeignMonsters=escapeForeignMonsters.Checked;settings.SafeMonsterNames=safeMonsterNames.Text.Trim();
                 settings.FocusTarget=focusTarget.Checked;settings.PriorityTargetNames=priorityTargetNames.Text.Trim();settings.PriorityMinNearby=(int)priorityMinNearby.Value;settings.FocusPursuitMaxNearby=(int)focusPursuitMaxNearby.Value;settings.FocusPursuitRange=(int)focusPursuitRange.Value; settings.GreetPlayers=greetPlayers.Checked; settings.DiagonalWalking=diagonalWalking.Checked; settings.DiagonalKiting=diagonalKiting.Checked; settings.KiteTowardLastWaypoint=kiteTowardLastWaypoint.Checked; settings.ExperimentalAdaptive=experimentalAdaptive.Checked; settings.ExperimentalKiting=experimentalKiting.Checked; settings.KiteDistance=(int)kiteDistance.Value; settings.SkinEnabled=skinEnabled.Checked; settings.SkinTargets=unrestrictedSkin && String.IsNullOrWhiteSpace(skinTargets.Text) ? null : skinTargets.Text.Trim();

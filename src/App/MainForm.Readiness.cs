@@ -26,6 +26,7 @@ namespace LuaActions {
             Text="TibiaScape Bot — "+clientIdentity+" — "+Path.GetFileName(root)+(hotkey&&instanceHotkeys!=null?" ["+instanceHotkeys.Range+"]":"");
         }
         string StartReadiness() {
+            if(backgroundInput.Checked&&worker!=null&&worker.IsAlive)return pauseSession!=null&&pauseSession.Requested?"Paused. Restore the game window and close its chat input, then Resume.":"Experimental unfocused hunt for "+clientIdentity+". Keep that game window non-minimized. F8 stops.";
             if(worker!=null&&worker.IsAlive)return pauseSession!=null&&pauseSession.Requested?"Paused. Return to this client and choose Resume.":"Running for "+clientIdentity+". Keep that game window in the foreground.";
             if(!(games.SelectedItem is GameChoice))return "Choose the character that should use this route in the Client selector above.";
             if(!hotkey)return "Waiting for this window's stop shortcut. See More > Hotkeys.";

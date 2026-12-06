@@ -37,6 +37,10 @@ namespace LuaActions
             Check(result.Applicable && result.ReusedStairs==2 && result.Covered==2 && RouteDocument.ConnectionIssue(result.Points,out row)==null,"multi-floor draft preserves stairs and closes on the original floor");
             var stairs=result.Points.Where(p=>p.ToZ.HasValue).ToArray();Check(stairs[0].X==63301 && stairs[0].Direction=="RIGHT" && stairs[1].X==63308 && stairs[1].Direction=="LEFT" && stairs[0].TimeoutMs==3000,"recorded stair approaches, direction and timeout remain exact");
             Check(r.Template.Count==2 && r.Template[0].ToZ==8 && r.Template[1].ToZ==7,"draft generation does not mutate the existing route");
+            r.Template[1].Direction="ROPE";r.Template[1].ToolItemId=777;
+            result=ExperimentalRoutePlanner.Build(r,CancellationToken.None);
+            Check(result.Applicable&&result.Points.Any(p=>p.Direction=="ROPE"&&p.ToolItemId==777&&p.ToZ==7),"generated routes preserve the configured rope item on recorded floor changes");
+            r.Template[1].Direction="LEFT";r.Template[1].ToolItemId=0;
             r.Crossings.Add(new PlannerCrossing{X=63301,Y=32281,Z=7,ToX=63302,ToY=32281,ToZ=8});
             var landed=ExperimentalRoutePlanner.Build(r,CancellationToken.None);
             Check(landed.ObservedLandings==1 && landed.Legs.First(l=>l.Z==8).Path[0]==new Point(33302,32281),"exactly matching observed crossing supplies a landing for later drafts");

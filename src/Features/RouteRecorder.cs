@@ -15,6 +15,7 @@ namespace LuaActions {
         public readonly List<RecordedTransition> Transitions=new List<RecordedTransition>();
         string name;
         public int SampleCount {get{return samples.Count;}}
+        public int RopeItemId {get;set;}
         public void Observe(PlayerSnapshot player){
             if(player==null||String.IsNullOrEmpty(player.Name)||player.X<1||player.X>65534||player.Y<1||player.Y>65534||player.Z<0||player.Z>15||player.MaxHealth<=0||player.Health<=0)throw new InvalidOperationException("Recording stopped: character position is unavailable or character is not alive.");
             if(name!=null&&name!=player.Name)throw new InvalidOperationException("Recording stopped: character changed.");
@@ -28,13 +29,14 @@ namespace LuaActions {
             if(samples.Count>=MaximumSamples)throw new InvalidOperationException("Recording sample limit reached. Stop and review the draft.");
             samples.Add(next);
         }
-        static RoutePoint Copy(RoutePoint p){return new RoutePoint {X=p.X,Y=p.Y,Z=p.Z,Radius=p.Radius,Direction=p.Direction,ToZ=p.ToZ,TimeoutMs=p.TimeoutMs};}
+        static RoutePoint Copy(RoutePoint p){return new RoutePoint {X=p.X,Y=p.Y,Z=p.Z,Radius=p.Radius,Direction=p.Direction,ToZ=p.ToZ,TimeoutMs=p.TimeoutMs,ToolItemId=p.ToolItemId};}
         static int Distance(RoutePoint a,RoutePoint b){return Math.Max(Math.Abs(a.X-b.X),Math.Abs(a.Y-b.Y));}
         public List<RoutePoint> Build(){
             if(samples.Count<2)throw new InvalidOperationException("Walk at least one tile before applying a recording.");
             var raw=samples.ConvertAll(Copy);
             foreach(var change in Transitions){var point=raw[change.SampleIndex];string key=change.Action;
-                if(key!="UP"&&key!="DOWN"&&key!="LEFT"&&key!="RIGHT"&&key!="F2"&&key!="RIGHT_CLICK_UP")throw new InvalidOperationException("Confirm every floor-change action before applying the route.");
+                if(key!="UP"&&key!="DOWN"&&key!="LEFT"&&key!="RIGHT"&&key!="F2"&&key!="RIGHT_CLICK_UP"&&key!="ROPE")throw new InvalidOperationException("Confirm every floor-change action before applying the route.");
+                if(key=="ROPE"){if(RopeItemId<1||RopeItemId>65535)throw new InvalidOperationException("Select the rope/tool on Cavebot before recording a Rope up action.");point.ToolItemId=RopeItemId;}
                 point.Direction=key;point.ToZ=change.ToZ;point.Radius=0;
                 // The tile before the action and the first landing are mandatory.
                 if(change.SampleIndex>0)raw[change.SampleIndex-1].Radius=0;

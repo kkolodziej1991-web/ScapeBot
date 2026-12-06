@@ -15,12 +15,15 @@ namespace LuaActions
         readonly ComboBox insertion = new ComboBox();
         readonly Label summary = new Label();
         readonly Label capture = new Label();
+        readonly Label ropeStatus=new Label {Text="Rope/tool: choose an item",AutoSize=true,Padding=new Padding(0,7,0,0)};
+        int ropeItemId;
         readonly ToolTip tips = new ToolTip();
         BindingList<RoutePoint> points = new BindingList<RoutePoint>();
         PlayerSnapshot lastCapture;
         bool syncing;
         RouteDocument document;
-        public Action OpenExperimentalPlanner,OpenRecorder;
+        public Action OpenExperimentalPlanner,OpenRecorder,ChooseRopeTool;
+        internal int RopeItemId {get{return ropeItemId;}}
         public bool HasRoute { get { return document != null; } }
         public RoutePanel(Func<string> source, Action<string> update, Func<PlayerSnapshot> player, Action<string> log)
         {
@@ -36,7 +39,7 @@ namespace LuaActions
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             Controls.Add(layout);
             capture.Text = "Client waehlen, zur Position laufen und Punkt aufnehmen.";
-            capture.Dock = DockStyle.Fill; capture.Padding=new Padding(2,4,0,0); layout.Controls.Add(capture);
+            capture.Dock = DockStyle.Fill; capture.Padding=new Padding(2,4,0,0); layout.Controls.Add(capture,0,0);
             var add = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize=true, WrapContents=true };
             Add(add, "+ Wegpunkt", AddWaypoint,"Liest die aktuelle Weltposition des ausgewaehlten Charakters.");
             Add(add,"Record route...",delegate{if(OpenRecorder!=null)OpenRecorder();},"Automatically record movement while you play; review floor transitions before applying.");
@@ -44,7 +47,7 @@ namespace LuaActions
             insertion.DropDownStyle=ComboBoxStyle.DropDownList; insertion.Width=145;
             insertion.Items.AddRange(new object[] { "Am Ende", "Nach Auswahl", "Vor Auswahl" }); insertion.SelectedIndex=0; add.Controls.Add(insertion);
             tips.SetToolTip(insertion,"Fuer eine neue Route 'Am Routenende' lassen. Die anderen Modi dienen zum Reparieren einer bestehenden Route.");
-            layout.Controls.Add(add);
+            layout.Controls.Add(add,0,1);
             var transitions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize=true, WrapContents=true,Visible=false };
             transitions.Controls.Add(new Label { Text="Uebergang", AutoSize=true, Padding=new Padding(0,7,0,0) });
             direction.DropDownStyle = ComboBoxStyle.DropDownList; direction.Width = 95;
@@ -54,14 +57,17 @@ namespace LuaActions
             Add(transitions, "+ Treppe", AddStair,"Nimmt die aktuelle Position mit Laufrichtung und Zieletage auf.");
             Add(transitions, "+ F2 hoch", AddTeleport,"Nimmt die aktuelle Position auf und drueckt dort beim Lauf F2.");
             Add(transitions, "+ Rechtsklick", AddRightClickUp,"Nimmt die aktuelle Position auf und rechtsklickt beim Lauf auf das aktuelle Charakterfeld.");
-            layout.Controls.Add(transitions);
+            Add(transitions,"Choose rope/tool...",delegate{if(ChooseRopeTool!=null)ChooseRopeTool();},"Select one rope or multi-tool from an open backpack.");
+            Add(transitions,"+ Rope up",AddRopeUp,"Stand on the rope spot. Replay right-clicks your tool, then left-clicks this tile and waits for the floor change.");
+            transitions.Controls.Add(ropeStatus);
+            layout.Controls.Add(transitions,0,2);
             var diagonals=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoSize=true,WrapContents=true,Visible=false};
             diagonals.Controls.Add(new Label {Text="Diagonal",AutoSize=true,Padding=new Padding(0,7,0,0)});
             Add(diagonals,"↖ NW",delegate{AddDiagonal("UP_LEFT");},"Erreicht diesen Punkt und laeuft dann genau ein Feld nach Nordwesten.");
             Add(diagonals,"↗ NO",delegate{AddDiagonal("UP_RIGHT");},"Erreicht diesen Punkt und laeuft dann genau ein Feld nach Nordosten.");
             Add(diagonals,"↙ SW",delegate{AddDiagonal("DOWN_LEFT");},"Erreicht diesen Punkt und laeuft dann genau ein Feld nach Suedwesten.");
             Add(diagonals,"↘ SO",delegate{AddDiagonal("DOWN_RIGHT");},"Erreicht diesen Punkt und laeuft dann genau ein Feld nach Suedosten.");
-            layout.Controls.Add(diagonals);
+            layout.Controls.Add(diagonals,0,3);
             var special=new Button {Text="Floor changes / special steps",AutoSize=true};
             special.Click+=delegate {bool show=!transitions.Visible;transitions.Visible=diagonals.Visible=show;layout.RowStyles[2].SizeType=layout.RowStyles[3].SizeType=show?SizeType.AutoSize:SizeType.Absolute;layout.RowStyles[2].Height=layout.RowStyles[3].Height=0;special.Text=show?"Hide special steps":"Floor changes / special steps";};add.Controls.Add(special);
             grid.Dock = DockStyle.Fill; grid.AutoGenerateColumns = false; grid.AllowUserToAddRows = false; grid.AllowUserToDeleteRows = false;
@@ -70,20 +76,27 @@ namespace LuaActions
             grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             Column("Type", "Typ", 90, true); Column("X", "X", 95, false); Column("Y", "Y", 95, false); Column("Z", "Etage", 65, false); Column("Radius","Radius",55,false);
             var dirs = new DataGridViewComboBoxColumn { DataPropertyName = "Direction", HeaderText = "Aktion", Width = 160 };
-            dirs.Items.AddRange("", "UP", "RIGHT", "DOWN", "LEFT", "UP_LEFT", "UP_RIGHT", "DOWN_LEFT", "DOWN_RIGHT", "F2", "RIGHT_CLICK_UP"); grid.Columns.Add(dirs);
+            dirs.Items.AddRange("", "UP", "RIGHT", "DOWN", "LEFT", "UP_LEFT", "UP_RIGHT", "DOWN_LEFT", "DOWN_RIGHT", "F2", "RIGHT_CLICK_UP", "ROPE"); grid.Columns.Add(dirs);
             Column("ToZ", "Ziel-Etage", 90, false);
             grid.Columns[grid.Columns.Count - 1].DefaultCellStyle.NullValue = "";
             grid.DataSource = points;
-            grid.CellEndEdit += delegate { if (!syncing) Try(Commit); };
+            grid.CellEndEdit += delegate {
+                if (!syncing)Try(delegate {
+                    var point=grid.CurrentRow==null?null:grid.CurrentRow.DataBoundItem as RoutePoint;
+                    if(point!=null){if(point.Direction=="ROPE"&&point.ToolItemId==0)point.ToolItemId=ropeItemId;else if(point.Direction!="ROPE")point.ToolItemId=0;}
+                    Commit();
+                });
+            };
             grid.DataError += delegate(object sender, DataGridViewDataErrorEventArgs e) { e.ThrowException = false; summary.Text = "Bitte gueltige ganze Koordinaten und eine Treppenrichtung eingeben."; };
             grid.RowPostPaint += delegate(object sender, DataGridViewRowPostPaintEventArgs e) { e.Graphics.DrawString((e.RowIndex + 1).ToString(), Font, Brushes.DimGray, e.RowBounds.Left + 8, e.RowBounds.Top + 4); };
-            layout.Controls.Add(grid);
+            // Keep the table in its expanding row when optional controls are hidden.
+            layout.Controls.Add(grid,0,4);
             var edit = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize=true,WrapContents=true };
             Add(edit, "Position aktualisieren", UpdatePosition,"Ersetzt die Koordinaten der markierten Zeile.");
             Add(edit, "Entfernen", Remove); Add(edit, "Hoch", delegate { MoveRow(-1); }); Add(edit, "Runter", delegate { MoveRow(1); });
             Add(edit, "Routenplaner", delegate { if(OpenExperimentalPlanner!=null) OpenExperimentalPlanner(); },"Erstellt einen Routenvorschlag aus oeffentlichen Kartendaten.");
-            layout.Controls.Add(edit);
-            summary.Dock = DockStyle.Fill; layout.Controls.Add(summary);
+            layout.Controls.Add(edit,0,5);
+            summary.Dock = DockStyle.Fill; layout.Controls.Add(summary,0,6);
         }
         void Column(string property, string name, int width, bool readOnly)
         { grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = property, HeaderText = name, Width = width, ReadOnly = readOnly }); }
@@ -95,7 +108,9 @@ namespace LuaActions
             if (syncing) return;
             int selected=grid.CurrentRow==null ? -1 : grid.CurrentRow.Index;
             syncing = true;
-            try { document = RouteDocument.Read(text); points = new BindingList<RoutePoint>(document.Points); grid.DataSource = points; SelectRow(Math.Min(selected,points.Count-1)); Describe(); }
+            try { document = RouteDocument.Read(text); points = new BindingList<RoutePoint>(document.Points); grid.DataSource = points; SelectRow(Math.Min(selected,points.Count-1)); Describe();
+                if(ropeItemId==0)foreach(var point in points)if(point.Direction=="ROPE"){SetRopeTool(point.ToolItemId,null,false);break;}
+            }
             catch (Exception e) { document = null; points = new BindingList<RoutePoint>(); grid.DataSource = points; summary.Text = e.Message; }
             finally { syncing = false; }
         }
@@ -191,6 +206,18 @@ namespace LuaActions
         public void AddRightClickUp()
         {
             AddRightClickUpAt(InsertIndex());
+        }
+        internal void SetRopeTool(int itemId,string name,bool updateSelected=true) {
+            if(itemId<1||itemId>65535)throw new ArgumentException("Choose a rope/tool from an open backpack.");
+            ropeItemId=itemId;ropeStatus.Text="Rope/tool: "+(String.IsNullOrWhiteSpace(name)?"item "+itemId:name);
+            var selected=grid.CurrentRow==null?null:grid.CurrentRow.DataBoundItem as RoutePoint;
+            if(updateSelected&&selected!=null&&selected.Direction=="ROPE"){selected.ToolItemId=itemId;Commit();}
+        }
+        public void AddRopeUp() {
+            Ready();if(ropeItemId==0)throw new InvalidOperationException("Choose rope/tool first, then stand on the rope spot and add Rope up.");
+            var p=player();if(p.Z<=0)throw new InvalidOperationException("Rope up is unavailable on floor 0.");
+            InsertPoint(new RoutePoint {X=p.X,Y=p.Y,Z=p.Z,Direction="ROPE",ToolItemId=ropeItemId,ToZ=p.Z-1,TimeoutMs=3000},p,InsertIndex());
+            log("Rope up recorded at "+p.X+","+p.Y+","+p.Z+" using tool "+ropeItemId+". Keep its backpack open during replay.");
         }
         void AddRightClickUpAt(int index)
         {

@@ -27,6 +27,7 @@ local function position(p)
 end
 function Hunt.validate(p)
     assert(type(p)=='table', 'Hunt profile required')
+    assert(p.lootBeforeCombat==nil or type(p.lootBeforeCombat)=='boolean','Loot before combat must be boolean')
     assert(p.targetMode==nil or p.targetMode=='all' or p.targetMode=='listed', 'targetMode must be all or listed')
     if p.targetMode=='listed' then assert(type(p.targets)=='table' and #p.targets>0, 'Add target names') end
     if p.targets then
@@ -43,9 +44,10 @@ function Hunt.validate(p)
         assert(not (point.step and t),'Waypoint '..index..': diagonal step and floor transition cannot share one point')
         if t then
             assert(type(t)=='table' and (position(t.to) or integer(t.toZ,0,15)), 'Waypoint '..index..': transition needs a destination floor')
-            assert(t.key=='UP' or t.key=='DOWN' or t.key=='LEFT' or t.key=='RIGHT' or t.key=='F2' or t.key=='RIGHT_CLICK_UP', 'Waypoint '..index..': transition key must be an arrow direction, F2 or right-click up')
+            assert(t.key=='UP' or t.key=='DOWN' or t.key=='LEFT' or t.key=='RIGHT' or t.key=='F2' or t.key=='RIGHT_CLICK_UP' or t.key=='ROPE', 'Waypoint '..index..': transition key must be an arrow direction, F2, right-click up or ROPE')
             assert(t.key~='F2' or (t.to and t.to.z or t.toZ)==point.z-1,'F2 transition must go up one floor')
             assert(t.key~='RIGHT_CLICK_UP' or (t.to and t.to.z or t.toZ)==point.z-1,'Right-click-up transition must go up one floor')
+            assert(t.key~='ROPE' or ((t.to and t.to.z or t.toZ)==point.z-1 and integer(t.itemId,1,65535)),'Rope up needs a selected tool item and must go up one floor')
             assert(math.abs((t.to and t.to.z or t.toZ)-point.z)==1, 'Waypoint '..index..': record each stair floor separately')
             assert(integer(t.timeoutMs or 3000,500,10000), 'Invalid stair timeout')
         end
@@ -174,9 +176,11 @@ function Hunt.validate(p)
 end
 local function transitionAction(t,reason)
     if t.key=='RIGHT_CLICK_UP' then return {kind='rightClickPlayer',stairs=true,reason=reason} end
+    if t.key=='ROPE' then return {kind='ropeUp',itemId=t.itemId,stairs=true,reason=reason} end
     return {kind='step',key=t.key,stairs=true,reason=reason}
 end
 function Hunt.configure(profile,settings)
+    if settings.lootBeforeCombat~=nil then profile.lootBeforeCombat=settings.lootBeforeCombat end
     -- Configured LIVE profiles stay resident on recoverable safety holds;
     -- movement, target and loot failures must never end the session.
     profile.neverAbort=true
@@ -977,6 +981,7 @@ function Hunt.focusAction(p,s,w,now,target,ready)
     end
     if now>=f.retryAt then
         f.attempts=f.attempts+1; f.retryAt=now+350; s.lastAttack=now
+        if w.preciseTargeting then return {kind='key',key=p.attackKey or 'SPACE',ms=25,selectTarget=wanted,selectRange=0,fastTargets={wanted.id}} end
         return {kind='key',key=p.attackKey or 'SPACE',ms=25}
     end
     return defend('target focus: waiting for selection confirmation')
@@ -2702,7 +2707,15 @@ end
 local function combatFirst(p,s,w,now)
     if not w.preciseTargeting or not p.view or w.healingBlocksMovement or w.healingBlocksSpells or s.escape or s.transition or s.floorRecovery or
         s.recovery or (w.lootPhase and string.sub(w.lootPhase,1,14)=='AwaitingCancel') then return nil end
-    local player=w.player;local selected,ready,priority,visible
+    local player=w.player;local selected,ready,priority,visible,held
+    if s.selectionWatch and w.targetId==s.selectionWatch.id then s.selectionWatch=nil end
+    if p.focusTarget and s.focus and not s.spellTarget then
+        for _,c in ipairs(w.creatures) do
+            if c.id==s.focus.id and c.name==s.focus.name and c.z==player.z and Hunt.matches(p,c) and not Hunt.deferred(p,s,w,c,now) and Hunt.clearShot(w,player,c) and Hunt.combatReachable(p,w,c) then
+                held=c;break -- Keep the remembered creature ahead of proximity acquisition.
+            end
+        end
+    end
     local range=p.attackRange or 1
     for _,c in ipairs(w.creatures) do
         if c.id==w.targetId then selected=c end
@@ -2717,6 +2730,8 @@ local function combatFirst(p,s,w,now)
             end
         end
     end
+    if held and w.targetId==held.id then s.attackAttempts=0;s.acquireRetryAt=nil;s.acquireCandidate=nil;return nil end
+    if held then priority=held;ready=held end
     local active=selected and Hunt.matches(p,selected) and selected.z==player.z and not Hunt.deferred(p,s,w,selected,now) and
         Hunt.clearShot(w,player,selected) and (distance(player,selected)<=range or not ready and Hunt.combatReachable(p,w,selected))
     if active and (not s.acquireCandidate or s.acquireCandidate==selected.id) then s.attackAttempts=0;s.acquireRetryAt=nil;s.acquireCandidate=nil end
@@ -2732,6 +2747,14 @@ local function combatFirst(p,s,w,now)
     if active and (not priority or priority.id==selected.id) then return nil end
     local wanted=priority or ready or visible
     if wanted then
+        local watch=s.selectionWatch
+        if not watch or watch.id~=wanted.id then watch={id=wanted.id,started=now};s.selectionWatch=watch end
+        if now-watch.started>=4000 then
+            deferTarget(p,s,w,wanted,now,true)
+            s.selectionWatch=nil;s.acquireCandidate=nil;s.acquireRetryAt=nil;s.attackAttempts=0
+            s.diagnostics[#s.diagnostics+1]='Target selection timed out: '..wanted.name..' ('..wanted.id..'); temporarily skipped so other monsters and route movement can continue'
+            return {kind='wait',ms=10,reason='unconfirmed target deferred'}
+        end
         -- A pending loot/skin acknowledgement is not a mouse gesture. Select
         -- combat targets between completed gestures before doing another loot tick.
         if (s.acquireRetryAt or 0)>now+100 then s.acquireRetryAt=now+100 end
@@ -2739,7 +2762,8 @@ local function combatFirst(p,s,w,now)
         if now-s.lastAttack<10 then return {kind='wait',ms=2,reason='combat: awaiting target selection confirmation'} end
         if s.attackAttempts>=16 then s.attackAttempts=0;s.acquireRetryAt=now+100;return {kind='wait',ms=10,reason='combat: selection retry budget exhausted'} end
         s.attackAttempts=s.attackAttempts+1;s.lastAttack=now;s.acquireCandidate=wanted.id
-        s.focus={id=wanted.id,name=wanted.name,z=wanted.z,priority=priority~=nil};s.spellFocusId=nil;s.retargeting=nil
+        if not s.focus or s.focus.id~=wanted.id then s.focus={id=wanted.id,name=wanted.name,z=wanted.z,priority=priority~=nil} end
+        s.spellFocusId=nil;s.retargeting=nil
         rememberFocus(p,s,w,now,s.focus,wanted)
         if selected and selected.id~=wanted.id and not active then s.defensiveTargetId=wanted.id end
         local allowed={wanted.id}
@@ -2815,7 +2839,16 @@ local function nextAction(p,s,w,now)
     if foreign then beginForeignEscape(s,foreign,now,escapeCause) end
     local owner=s.lootOwner
     if s.escape and owner then return {kind='cancelLoot',corpse=owner,reason=escapePrefix(s.escape)..': aktive Loot-Transaktion abbrechen'} end
-    local combat=combatFirst(p,s,w,now)
+    local lootFirst=p.lootBeforeCombat and p.loot and p.loot.enabled and not s.escape and not s.floorRecovery and not s.transition and not s.recovery and not s.stackMove and not w.healingBlocksSpells
+    if lootFirst and not owner and not player.walking and not (w.selectedLootReady==false and w.passLootEnabled==false) then
+        for _,c in ipairs(s.queue) do
+            if lootActionNeeded(p,w,c) and now<c.expires and now>=(c.retryAt or 0) and distance(player,c)==1 and corpseExists(w,c) and not covered(w,c) and accessibleCorpse(corpseTile(w,c),c) then
+                if (w.corpseInputReadyInMs or 0)>0 then return {kind='wait',ms=math.min(25,w.corpseInputReadyInMs),reason='loot first: input settling'} end
+                return {kind='loot',corpse=c,reason='loot killed mob before next target'}
+            end
+        end
+    end
+    local combat=not (lootFirst and owner) and combatFirst(p,s,w,now)
     if combat then return combat end
     if owner then
         if w.lootPhase=='AwaitingCancelOpen' or w.lootPhase=='AwaitingCancelClose' then
@@ -2833,7 +2866,7 @@ local function nextAction(p,s,w,now)
         end end
         if not urgent or not p.experimentalKiting then
             if player.walking then return {kind='wait',ms=25,reason='active loot: movement settling'} end
-            if w.targetId==0 and attackable and not owner.ownerAttackTried and now-s.lastAttack>=250 then
+            if not lootFirst and w.targetId==0 and attackable and not owner.ownerAttackTried and now-s.lastAttack>=250 then
                 owner.ownerAttackTried=true;s.lastAttack=now;return {kind='key',key=p.attackKey or 'SPACE',ms=25}
             end
             if covered(w,owner) then return {kind='cancelLoot',corpse=owner,reason='corpse covered during active loot'} end
@@ -3965,6 +3998,7 @@ function Hunt.run(profile)
         end
         if action.kind=='step' then local sent=World.step(action.key,profile.minHealthPercent or 40,action.stairs,action.explicitRouteDiagonal,action.emergencyLava); if action.key=='F2' and not sent then s.transition=nil; bot.wait(25) end
         elseif action.kind=='rightClickPlayer' then local sent=World.rightClickPlayer(); if not sent then bot.wait(25) end
+        elseif action.kind=='ropeUp' then local sent=World.ropeUp(action.itemId,profile.minHealthPercent or 40); if not sent then bot.wait(25) end
         elseif action.kind=='greet' then
             if not World.greet(action.name) then bot.wait(25) end
         elseif action.kind=='key' then

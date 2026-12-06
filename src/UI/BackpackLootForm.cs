@@ -19,14 +19,16 @@ namespace LuaActions
         BackpackLootSnapshot snapshot;
         ContainerSnapshot selectedBag;
         bool busy;
+        readonly bool singleItem;
         public List<BackpackLootSelection> Selection {get;private set;}
-        public BackpackLootForm(string monster,Func<bool,BackpackLootSnapshot> read,HashSet<int> corpseIds)
+        public BackpackLootForm(string monster,Func<bool,BackpackLootSnapshot> read,HashSet<int> corpseIds,bool singleItem=false)
         {
-            this.read=read;this.corpseIds=corpseIds;
+            this.read=read;this.corpseIds=corpseIds;this.singleItem=singleItem;
             Text="Backpack items for "+monster;Font=new Font("Segoe UI",10);ClientSize=new Size(790,570);MinimumSize=new Size(700,470);StartPosition=FormStartPosition.CenterParent;
             var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Padding=new Padding(12)};
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,65));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,34));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,60));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));Controls.Add(layout);
             layout.Controls.Add(new Label {Dock=DockStyle.Fill,Text="For "+monster+": open the backpack in game, select it here and check desired items.\nThe internal ID is copied. You can edit names. Nothing is moved.\nOpen nested bags manually in game, then read again."});
+            if(singleItem){Text="Choose rope / multi-tool";add.Text="Use selected tool";((Label)layout.Controls[0]).Text="Open the backpack containing your rope or multi-tool, then select exactly one item.\nSelect the item you normally right-click before using a rope spot.\nKeep this item visible in an open backpack when replaying Rope up points.";}
             layout.Controls.Add(bags);
             items.Columns.Add(new DataGridViewCheckBoxColumn {Name="take",HeaderText="Add",FillWeight=18});
             items.Columns.Add(new DataGridViewTextBoxColumn {Name="slot",HeaderText="Slot",FillWeight=12,ReadOnly=true});
@@ -41,7 +43,7 @@ namespace LuaActions
             reload.Click+=async delegate{await RefreshBags();};add.Click+=async delegate{await Confirm();};Shown+=async delegate{await RefreshBags();};
             UiEnglish.Attach(this);
         }
-        void UpdateButtons(){reload.Enabled=!busy;bags.Enabled=!busy;items.Enabled=!busy;add.Enabled=!busy && items.Rows.Cast<DataGridViewRow>().Any(r=>Convert.ToBoolean(r.Cells[0].Value));}
+        void UpdateButtons(){reload.Enabled=!busy;bags.Enabled=!busy;items.Enabled=!busy;int selected=items.Rows.Cast<DataGridViewRow>().Count(r=>Convert.ToBoolean(r.Cells[0].Value));add.Enabled=!busy&&(singleItem?selected==1:selected>0);}
         internal void Present(BackpackLootSnapshot value)
         {
             snapshot=value;bags.Items.Clear();items.Rows.Clear();selectedBag=null;
@@ -79,6 +81,7 @@ namespace LuaActions
                     chosen.Add(new BackpackLootSelection {Id=item.Id,Instance=item.Instance,Slot=item.Slot,Name=name});
                 }
                 var old=snapshot;var bag=selectedBag;busy=true;UpdateButtons();status.Text="Checking that selected items are still in their original slots ...";
+                if(singleItem&&chosen.Count!=1)throw new InvalidOperationException("Select exactly one rope/tool item.");
                 var fresh=await Task.Run(delegate{return read(false);});if(IsDisposed)return;
                 BackpackLootImport.Verify(old,bag,fresh,chosen);Selection=chosen;DialogResult=DialogResult.OK;Close();
             }catch(Exception e){if(!IsDisposed)status.Text=e.Message;}
