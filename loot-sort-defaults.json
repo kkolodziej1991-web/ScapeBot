@@ -1,0 +1,477 @@
+[
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "broadsword",
+        "ItemId":  3301
+    },
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "spiked squelcher",
+        "ItemId":  7452
+    },
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "wand of inferno",
+        "ItemId":  3071
+    },
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "onyx flail",
+        "ItemId":  7421
+    },
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "blue robe",
+        "ItemId":  3567
+    },
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "spellbook of mind control",
+        "ItemId":  8074
+    },
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "yellow quiver",
+        "ItemId":  24065
+    },
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "black quiver",
+        "ItemId":  24062
+    },
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "assassin dagger",
+        "ItemId":  7404
+    },
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "hailstorm rod",
+        "ItemId":  3067
+    },
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "red quiver",
+        "ItemId":  24066
+    },
+    {
+        "Category":  "Blue Djinn",
+        "Name":  "death ring",
+        "ItemId":  6299
+    },
+    {
+        "Category":  "Green Djinn",
+        "Name":  "magma coat",
+        "ItemId":  826
+    },
+    {
+        "Category":  "Green Djinn",
+        "Name":  "warrior helmet",
+        "ItemId":  3369
+    },
+    {
+        "Category":  "Green Djinn",
+        "Name":  "skullcracker armor",
+        "ItemId":  8061
+    },
+    {
+        "Category":  "Green Djinn",
+        "Name":  "knight legs",
+        "ItemId":  3371
+    },
+    {
+        "Category":  "Green Djinn",
+        "Name":  "silver brooch",
+        "ItemId":  3017
+    },
+    {
+        "Category":  "Jewels",
+        "Name":  "white pearl",
+        "ItemId":  3026
+    },
+    {
+        "Category":  "Jewels",
+        "Name":  "black pearl",
+        "ItemId":  3027
+    },
+    {
+        "Category":  "Jewels",
+        "Name":  "small diamond",
+        "ItemId":  3028
+    },
+    {
+        "Category":  "Jewels",
+        "Name":  "small sapphire",
+        "ItemId":  3029
+    },
+    {
+        "Category":  "Jewels",
+        "Name":  "small ruby",
+        "ItemId":  3030
+    },
+    {
+        "Category":  "Jewels",
+        "Name":  "small emerald",
+        "ItemId":  3032
+    },
+    {
+        "Category":  "Jewels",
+        "Name":  "small amethyst",
+        "ItemId":  3033
+    },
+    {
+        "Category":  "Jewels",
+        "Name":  "talon",
+        "ItemId":  3034
+    },
+    {
+        "Category":  "Jewels",
+        "Name":  "small topaz",
+        "ItemId":  9057
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "mystic ore",
+        "ItemId":  5880
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "demonic essence",
+        "ItemId":  6499
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "rarity ore",
+        "ItemId":  11549
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "silver token",
+        "ItemId":  22516
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "gold token",
+        "ItemId":  22721
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "cursed ore",
+        "ItemId":  24024
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "mystic shard",
+        "ItemId":  24026
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "rarity shard",
+        "ItemId":  24027
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "nullify shard",
+        "ItemId":  24028
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "cursed shard",
+        "ItemId":  24029
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "nullify ore",
+        "ItemId":  24025
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "exalted core",
+        "ItemId":  25169
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "exalted dust",
+        "ItemId":  25256
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "dungeon key 1",
+        "ItemId":  25673
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "dungeon key 2",
+        "ItemId":  25678
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "dungeon key 3",
+        "ItemId":  25671
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "dungeon key 4",
+        "ItemId":  25675
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "dungeon key 6",
+        "ItemId":  25677
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "dungeon key 7",
+        "ItemId":  25681
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "reward token",
+        "ItemId":  6256
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "disenchant ore",
+        "ItemId":  25770
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "chance ore",
+        "ItemId":  25782
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "attack ore",
+        "ItemId":  25787
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "hunting ore",
+        "ItemId":  25785
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "resistance ore",
+        "ItemId":  25784
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "arcane ore",
+        "ItemId":  25788
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "defensive ore",
+        "ItemId":  25786
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "luck potion",
+        "ItemId":  23545
+    },
+    {
+        "Category":  "Materials",
+        "Name":  "key to roulette",
+        "ItemId":  8150
+    },
+    {
+        "Category":  "Elemental Weapons",
+        "Name":  "fiery blacksteel sword",
+        "ItemId":  663
+    },
+    {
+        "Category":  "Elemental Weapons",
+        "Name":  "fiery war axe",
+        "ItemId":  669
+    },
+    {
+        "Category":  "Elemental Weapons",
+        "Name":  "icy spike sword",
+        "ItemId":  679
+    },
+    {
+        "Category":  "Elemental Weapons",
+        "Name":  "focus cape",
+        "ItemId":  8043
+    },
+    {
+        "Category":  "Colored Gems",
+        "Name":  "violet gem",
+        "ItemId":  3036
+    },
+    {
+        "Category":  "Colored Gems",
+        "Name":  "yellow gem",
+        "ItemId":  3037
+    },
+    {
+        "Category":  "Colored Gems",
+        "Name":  "green gem",
+        "ItemId":  3038
+    },
+    {
+        "Category":  "Colored Gems",
+        "Name":  "red gem",
+        "ItemId":  3039
+    },
+    {
+        "Category":  "Colored Gems",
+        "Name":  "blue gem",
+        "ItemId":  3041
+    },
+    {
+        "Category":  "Slammable Items",
+        "Name":  "silver necklace",
+        "ItemId":  3054
+    },
+    {
+        "Category":  "Slammable Items",
+        "Name":  "ruby necklace",
+        "ItemId":  3016
+    },
+    {
+        "Category":  "Slammable Items",
+        "Name":  "moonlit oath",
+        "ItemId":  26326
+    },
+    {
+        "Category":  "Slammable Items",
+        "Name":  "voidbourne",
+        "ItemId":  26347
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "mastermind potion",
+        "ItemId":  7440
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "bullseye potion",
+        "ItemId":  7443
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "berserk potion",
+        "ItemId":  7439
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "great spirit potion",
+        "ItemId":  7642
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "ultimate health potion",
+        "ItemId":  7643
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "supreme health potion",
+        "ItemId":  23375
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "ultimate spirit potion",
+        "ItemId":  23374
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "minor energy potion",
+        "ItemId":  24959
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "minor fire potion",
+        "ItemId":  24960
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "minor earth potion",
+        "ItemId":  24961
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "minor holy potion",
+        "ItemId":  24962
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "minor physical potion",
+        "ItemId":  24963
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "minor ice potion",
+        "ItemId":  24964
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "medium energy potion",
+        "ItemId":  24951
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "medium fire potion",
+        "ItemId":  24952
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "medium earth potion",
+        "ItemId":  24954
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "medium holy potion",
+        "ItemId":  24955
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "medium physical potion",
+        "ItemId":  24956
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "medium ice potion",
+        "ItemId":  24957
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "strong energy potion",
+        "ItemId":  24973
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "greater holy potion",
+        "ItemId":  24976
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "minor death potion",
+        "ItemId":  25126
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "medium death potion",
+        "ItemId":  25127
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "great mana potion",
+        "ItemId":  238
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "strong mana potion",
+        "ItemId":  237
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "ultimate mana potion",
+        "ItemId":  23373
+    },
+    {
+        "Category":  "Potions",
+        "Name":  "luck potion",
+        "ItemId":  23454
+    }
+]

@@ -1,0 +1,20 @@
+name: Windows build and regression checks
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build application
+        shell: powershell
+        run: ./Build.ps1
+      - name: Regression tests (simulated input)
+        shell: powershell
+        run: ./Test.ps1 -Mode All
+      - name: UI smoke checks
+        shell: powershell
+        run: ./Test.ps1 -Mode UI
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TibiaScape-Bot-Windows-x64
+          path: artifacts/app/

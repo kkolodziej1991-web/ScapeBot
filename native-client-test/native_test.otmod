@@ -1,0 +1,12 @@
+Module
+  name: lua_actions_native_test
+  description: Optional single-action tests for Lua Actions; idle until explicitly used
+  author: Lua Actions
+  version: 1.0
+  sandboxed: true
+  autoload: true
+  autoload-priority: 9000
+  dependencies: [ game_interface ]
+  scripts: [ actions, panel ]
+  @onLoad: init()
+  @onUnload: terminate()

@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1.0">
+		<title>Library</title>
+		<meta name="description" content="Access TibiaScape’s comprehensive library for detailed info on items, monsters, and NPCs. Stay updated on game insights.">
+		<link rel="shortcut icon" href="https://cdn.tibiascape.com/favicon.ico" type="image/x-icon">
+		<link rel="icon" href="https://cdn.tibiascape.com/favicon.ico" type="image/x-icon">
+		<link rel="stylesheet" href="https://cdn.tibiascape.com/style.css">
+	</head>
+	<body>
+
+		<header>
+			<div class="dropdown mobile-hide"><a href="/" class="header-link"><span>Play</span><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="header-button-arrow"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" /></svg></a><div class="dropdown-content"><a href="/">Latest News</a><a href="/downloads">Download Client</a><a href="/account/create">Create Account</a><a href="/about">Server Info</a><a href="https://discord.gg/4bwe73fGtr">Discord</a></div></div><div class="dropdown mobile-hide"><a href="/account" class="header-link"><span>Account</span><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="header-button-arrow"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" /></svg></a><div class="dropdown-content"><a href="/account">Account Management</a><a href="/account/create">Create Account</a><a href="/account/lost">Lost Account</a></div></div><div class="dropdown mobile-hide"><a href="/online" class="header-link"><span>Community</span><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="header-button-arrow"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" /></svg></a><div class="dropdown-content"><a href="/online">Who Is Online?</a><a href="/highscores">Highscores</a><a href="/wars">Guild Wars</a><a href="/characters">Characters</a><a href="/deaths">Recent Deaths</a><a href="/powergamers">Powergamers</a><a href="/insomniacs">Insomniacs</a><a href="/bestiary">Bestiary</a><a href="/bans">Bans</a></div></div><div class="dropdown mobile-hide"><a href="/streamers" class="header-link"><span>Streamers</span><span class="header-live-badge">Live</span></a></div><div class="dropdown mobile-hide"><a href="/library" class="header-link"><span>Library</span><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="header-button-arrow"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" /></svg></a><div class="dropdown-content"><a href="/library/items">Items</a><a href="/library/monsters">Monsters</a><a href="/library/npc">NPCs</a><a href="/minimap">Minimap</a><a href="https://tibiascape.wiki">Wiki</a></div></div><div class="dropdown mobile-hide"><a href="/coins" class="header-link"><span>Store</span><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="header-button-arrow"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" /></svg></a><div class="dropdown-content"><a href="/premium">Premium Benefits</a><a href="/coins">Scape Coins</a><a href="/bazaar/items">Item Bazaar</a><a href="/bazaar/characters">Character Bazaar</a></div></div><div class="dropdown mobile-hide"><a href="/contact" class="header-link"><span>Support</span><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="header-button-arrow"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" /></svg></a><div class="dropdown-content"><a href="/rules">Server Rules</a><a href="/contact">Contact Staff</a><a href="https://discord.gg/4bwe73fGtr">Discord</a></div></div>
+			<div class="mobile-only mobile-header">
+				<button onclick="toggleMobileMenu()">
+					<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" style="width: 34px;">
+						<path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+					</svg>
+				</button>
+				<div id="MobileOpenedMenu" class="mobile-opened-menu">
+					<div style="display: flex; justify-content: end; width: 100%; padding: 12px;">
+						<button onclick="toggleMobileMenu()">
+							<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" style="width: 34px;">
+								<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+							</svg>
+						</button>
+					</div>
+					<div style="margin-bottom: 24px;"><a href="/" class="header-link"><span>Play</span></a><div style="display: flex; flex-direction: column; gap: 8px;"><a href="/">Latest News</a><a href="/downloads">Download Client</a><a href="/account/create">Create Account</a><a href="/about">Server Info</a><a href="https://discord.gg/4bwe73fGtr">Discord</a></div></div><div style="margin-bottom: 24px;"><a href="/account" class="header-link"><span>Account</span></a><div style="display: flex; flex-direction: column; gap: 8px;"><a href="/account">Account Management</a><a href="/account/create">Create Account</a><a href="/account/lost">Lost Account</a></div></div><div style="margin-bottom: 24px;"><a href="/online" class="header-link"><span>Community</span></a><div style="display: flex; flex-direction: column; gap: 8px;"><a href="/online">Who Is Online?</a><a href="/highscores">Highscores</a><a href="/wars">Guild Wars</a><a href="/characters">Characters</a><a href="/deaths">Recent Deaths</a><a href="/powergamers">Powergamers</a><a href="/insomniacs">Insomniacs</a><a href="/bestiary">Bestiary</a><a href="/bans">Bans</a></div></div><div style="margin-bottom: 24px;"><a href="/streamers" class="header-link"><span>Streamers</span><span class="header-live-badge">Live</span></a></div><div style="margin-bottom: 24px;"><a href="/library" class="header-link"><span>Library</span></a><div style="display: flex; flex-direction: column; gap: 8px;"><a href="/library/items">Items</a><a href="/library/monsters">Monsters</a><a href="/library/npc">NPCs</a><a href="/minimap">Minimap</a><a href="https://tibiascape.wiki">Wiki</a></div></div><div style="margin-bottom: 24px;"><a href="/coins" class="header-link"><span>Store</span></a><div style="display: flex; flex-direction: column; gap: 8px;"><a href="/premium">Premium Benefits</a><a href="/coins">Scape Coins</a><a href="/bazaar/items">Item Bazaar</a><a href="/bazaar/characters">Character Bazaar</a></div></div><div style="margin-bottom: 24px;"><a href="/contact" class="header-link"><span>Support</span></a><div style="display: flex; flex-direction: column; gap: 8px;"><a href="/rules">Server Rules</a><a href="/contact">Contact Staff</a><a href="https://discord.gg/4bwe73fGtr">Discord</a></div></div>
+				</div>
+			</div>
+		</header>
+		<div id="BackgroundArtwork">
+			<div class="hero-brand-lockup">
+				<a href="/" class="hero-logo-link"><img src="https://cdn.tibiascape.com/images/logo.png" class="logo" width="260" height="125" alt="TibiaScape"></a>
+				<span class="hero-anniversary">Celebrating 6 years</span>
+			</div>
+			<a href="/downloads" class="hero-play-button">Play Now</a>
+		</div>
+		<section id="ServerStatus">
+			<div class="server-status-1 server-status-content server-status-boosted">
+			<div class="server-status-boosted-title">
+				<img src="https://cdn.tibiascape.com/images/server-status/monsters.png" alt="">
+				<span class="server-status-content-title">Boosted Monsters</span>
+			</div>
+			<div class="server-status-boosted-list"><a class="server-status-boosted-item" href="/library/monsters/barbarian-bloodwalker" title="Barbarian Bloodwalker"><img src="https://cdn.tibiascape.com/images/library/monsters/barbarian-bloodwalker.png" alt=""><span>Barbarian Bloodwalker</span></a><a class="server-status-boosted-item" href="/library/monsters/dworc-fleshhunter" title="Dworc Fleshhunter"><img src="https://cdn.tibiascape.com/images/library/monsters/dworc-fleshhunter.png" alt=""><span>Dworc Fleshhunter</span></a><a class="server-status-boosted-item" href="/library/monsters/toad" title="Toad"><img src="https://cdn.tibiascape.com/images/library/monsters/toad.png" alt=""><span>Toad</span></a></div>
+		</div>
+			<div class="server-status-2 server-status-content mobile-hide">
+				<div style="display: flex; align-items: center; gap: 6px;">
+					<img src="https://cdn.tibiascape.com/images/server-status/players.png" alt="">
+					<span class="server-status-content-title">Players Online</span>
+				</div>
+				<span class="server-status-content-description">428</span>
+			</div>
+			<div class="server-status-3 server-status-content mobile-hide">
+				<div style="display: flex; align-items: center; gap: 6px;">
+					<img src="https://cdn.tibiascape.com/images/server-status/monsters.png" alt="">
+					<span class="server-status-content-title">Server Save</span>
+				</div>
+				<span class="server-status-content-description" id="serversave-countdown">XX:YY</span>
+			</div>
+			<a class="server-status-4 server-status-content server-status-link mobile-hide" href="/streamers">
+				<div style="display: flex; align-items: center; gap: 6px;">
+					<img src="https://cdn.tibiascape.com/images/server-status/players.png" alt="">
+					<span class="server-status-content-title">Live Streams</span>
+				</div>
+				<span class="server-status-content-description">1 streamer online</span>
+			</a>
+		</section>
+		<section class="nova-launch-banner" aria-labelledby="nova-launch-title">
+			<div class="nova-launch-copy">
+				<span class="nova-launch-kicker">New game server</span>
+				<div class="nova-launch-heading">
+					<strong class="nova-launch-name" id="nova-launch-title">NOVA</strong>
+					<span class="nova-launch-date">Opens 28th August 2026 <span aria-hidden="true">&bull;</span> 17:00 UTC</span>
+					<a class="home-server-info-link" href="/about">Open Server Information <span aria-hidden="true">&rarr;</span></a>
+				</div>
+			</div>
+			<div class="nova-launch-countdown" id="launch-countdown" role="timer" aria-live="off">
+				<span class="nova-countdown-unit">
+					<strong class="nova-countdown-value" data-launch-days>00</strong>
+					<small>Days</small>
+				</span>
+				<span class="nova-countdown-unit">
+					<strong class="nova-countdown-value" data-launch-hours>00</strong>
+					<small>Hours</small>
+				</span>
+				<span class="nova-countdown-unit">
+					<strong class="nova-countdown-value" data-launch-minutes>00</strong>
+					<small>Minutes</small>
+				</span>
+				<span class="nova-countdown-unit">
+					<strong class="nova-countdown-value" data-launch-seconds>00</strong>
+					<small>Seconds</small>
+				</span>
+				<strong class="nova-launch-live">NOVA IS LIVE</strong>
+			</div>
+		</section>
+
+
+		<div id="main-content" tabindex="-1" class="wrapper site-main-wrapper" style="display: table; margin: 0 auto; padding: 10px 0;">
+<section class="library-page library-page-compact">
+	<div class="library-title ts-status-title ts-status-surface">
+		<img src="https://cdn.tibiascape.com/images/server-status/players.png" alt="">
+		Library
+	</div>
+
+	<section class="library-overview library-overview-single ts-status-surface">
+		<div class="library-intro">
+			<div class="library-kicker">Monster detail</div>
+			<h1>Monster details</h1>
+			<p>See this creature&#39;s look, location, and hunt details.</p>
+		</div>
+
+	</section>
+
+	<section class="library-content-panel">
+		<ul class="library-breadcrumb"><li><a href="/library">Library</a></li><li><a href="/library/monsters">Monsters</a></li><li><a href="/library/monsters/wyvern">Wyvern</a></li></ul><div class="library-header">
+	<div class="library-header-image"><img src="https://cdn.tibiascape.com/images/library/monsters/wyvern.png"></div>
+	<div class="library-header-name">Wyvern</div>
+</div>
+<div class="library-monster-description">Wyvern sheds skin and mercy alike. What looks sluggish is often just waiting for range.</div><ul class="library-attributes">
+	<li>Race: Reptile</li>
+	<li>Health: 795</li>
+	<li>Experience: 515</li>
+	<li>Immunities: drunkenness, invisibility</li>
+</ul>
+<div class="library-elements-table">
+<table>
+	<tr><th>Element</th><th>Damage taken</th></tr>
+	<tr>
+		<td>physical damage</td>
+		<td><div class="element-neutral"></div></td>
+	</tr>
+	<tr>
+		<td>death damage</td>
+		<td><div class="element-neutral"></div></td>
+	</tr>
+	<tr>
+		<td>fire damage</td>
+		<td><div class="element-neutral"></div></td>
+	</tr>
+	<tr>
+		<td>holy damage</td>
+		<td><div class="element-neutral"></div></td>
+	</tr>
+	<tr>
+		<td>drown damage</td>
+		<td><div class="element-neutral"></div></td>
+	</tr>
+	<tr>
+		<td>life drain</td>
+		<td><div class="element-neutral"></div></td>
+	</tr>
+	<tr>
+		<td>earth damage</td>
+		<td><div class="element-negative" style="width: 5%;">-10%&nbsp;</div></td>
+	</tr>
+	<tr>
+		<td>ice damage</td>
+		<td><div class="element-negative" style="width: 5%;">-10%&nbsp;</div></td>
+	</tr>
+	<tr>
+		<td>energy damage</td>
+		<td><div class="element-negative" style="width: 10%;">-20%&nbsp;</div></td>
+	</tr>
+</table>
+</div>
+<div class="library-loot-table">
+<table>
+	<tr><th></th><th>Item</th><th>Probability</th></tr>
+	<tr>
+		<td><img src="https://cdn.tibiascape.com/images/library/items/gold-coin.png"></td>
+		<td><a href="/library/items/gold-coin">gold coin</a> <div class="library-loot-amount">(0-33)</div></td>
+		<td>Very Common</td>
+	</tr>
+	<tr>
+		<td><img src="https://cdn.tibiascape.com/images/library/items/dragon-ham.png"></td>
+		<td><a href="/library/items/dragon-ham">dragon ham</a> <div class="library-loot-amount">(0-3)</div></td>
+		<td>Very Common</td>
+	</tr>
+	<tr>
+		<td><img src="https://cdn.tibiascape.com/images/library/items/power-bolt.png"></td>
+		<td><a href="/library/items/power-bolt">power bolt</a> <div class="library-loot-amount">(0-2)</div></td>
+		<td>Uncommon</td>
+	</tr>
+	<tr>
+		<td><img src="https://cdn.tibiascape.com/images/library/items/emerald-bangle.png"></td>
+		<td><a href="/library/items/emerald-bangle">emerald bangle</a></td>
+		<td>Rare</td>
+	</tr>
+	<tr>
+		<td><img src="https://cdn.tibiascape.com/images/library/items/wand-of-inferno.png"></td>
+		<td><a href="/library/items/wand-of-inferno">wand of inferno</a></td>
+		<td>Rare</td>
+	</tr>
+	<tr>
+		<td><img src="https://cdn.tibiascape.com/images/library/items/wyvern-fang.png"></td>
+		<td><a href="/library/items/wyvern-fang">wyvern fang</a></td>
+		<td>Rare</td>
+	</tr>
+	<tr>
+		<td><img src="https://cdn.tibiascape.com/images/library/items/silver-seraph.png"></td>
+		<td><a href="/library/items/silver-seraph">silver seraph</a></td>
+		<td>Rare</td>
+	</tr>
+</table>
+</div>
+	</section>
+
+</section>
+		</div>
+		<footer>
+			<img src="https://cdn.tibiascape.com/images/footer/4-background.jpg" width="100%">
+			<div class="footer-logos">
+				<a href="https://discord.gg/4bwe73fGtr">
+					<img src="https://cdn.tibiascape.com/images/footer/discord.png">
+				</a>
+			</div>
+			<div class="footer-copryight">
+				Copyright &copy; TibiaScape since 2020.
+			</div>
+		</footer>
+		<script type="text/javascript" src="https://cdn.tibiascape.com/scripts/jquery-3.7.1.min.js"></script>
+		<script type="text/javascript" src="https://cdn.tibiascape.com/scripts/script.js"></script>
+	</body>
+</html>

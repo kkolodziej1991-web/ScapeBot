@@ -1,0 +1,25 @@
+# Private settings, routes, caches and diagnostics live outside source assets.
+.local/
+artifacts/
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.log
+*.bak
+*.tmp
+*.json.gz
+*.zip
+.env*
+!.env.example
+startup-error.txt
+**/last-session*.json*
+**/loot-settings*.json*
+**/loot-sort-rules.json*
+**/skilling-settings.json*
+**/gameplay-tools-settings.json*
+**/adaptive-hunt/
+**/diagnostics/
+**/route-planner-cache*/
+**/scripts/caves/
