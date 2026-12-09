@@ -22,7 +22,7 @@ namespace LuaActions
         PlayerSnapshot lastCapture;
         bool syncing;
         RouteDocument document;
-        public Action OpenExperimentalPlanner,OpenRecorder,ChooseRopeTool;
+        public Action OpenExperimentalPlanner,OpenRecorder,ChooseRopeTool,OpenReport;
         internal int RopeItemId {get{return ropeItemId;}}
         public bool HasRoute { get { return document != null; } }
         public RoutePanel(Func<string> source, Action<string> update, Func<PlayerSnapshot> player, Action<string> log)
@@ -95,6 +95,7 @@ namespace LuaActions
             Add(edit, "Position aktualisieren", UpdatePosition,"Ersetzt die Koordinaten der markierten Zeile.");
             Add(edit, "Entfernen", Remove); Add(edit, "Hoch", delegate { MoveRow(-1); }); Add(edit, "Runter", delegate { MoveRow(1); });
             Add(edit, "Routenplaner", delegate { if(OpenExperimentalPlanner!=null) OpenExperimentalPlanner(); },"Erstellt einen Routenvorschlag aus oeffentlichen Kartendaten.");
+            Add(edit,"Route report...",delegate{if(OpenReport!=null)OpenReport();});
             layout.Controls.Add(edit,0,5);
             summary.Dock = DockStyle.Fill; layout.Controls.Add(summary,0,6);
         }

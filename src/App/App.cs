@@ -55,6 +55,10 @@ namespace LuaActions
         readonly CheckBox calibrateView=new CheckBox {Text="Calibrate view (F6)",AutoSize=true};
         BotHome home;TabPage homeTab;Label profileLabel;
         readonly RuntimeProfiler runtimeProfiler=new RuntimeProfiler();
+        readonly RouteInsights routeInsights;
+        HuntInsightsPanel insightsPanel;
+        ClientResponsePacing latestPacing;
+        TabControl performanceViews;TabPage insightsPage;DateTime nextInsightsRefresh;
         RuntimeProfilerPanel profilerPanel;TabPage performanceTab;
         readonly object profileSaveGate=new object();
         RuntimeProfileReport pendingProfileSave;
@@ -100,6 +104,7 @@ namespace LuaActions
         {
             UiEnglish.Install(root);
             this.root = root; this.persistSettings=persistSettings;
+            routeInsights=new RouteInsights(root);
             if(persistSettings)runtimeLog=new BufferedRuntimeLog(root,delegate(string message){messages.Enqueue(DateTime.Now.ToString("HH:mm:ss")+"  Log file unavailable: "+message);});
             Text = "TibiaScape Bot";
             virtualLootSpeed.Items.AddRange(new object[]{"Normal","Fast","Max"});virtualLootSpeed.SelectedIndex=0;virtualLootSpeed.Width=75;
@@ -158,6 +163,10 @@ namespace LuaActions
             toolsTab=new TabPage("Werkzeuge");toolTabs=new AccentTabControl {Dock=DockStyle.Fill};var gameplayTab=new TabPage("Gameplay tools");
             gameplayTools=new GameplayToolsPanel(root,persistSettings,ReadToolContainers,delegate {Start(true,false,1);},delegate {Start(true,false,2);},Stop,PauseFromButton,Log);gameplayTab.Controls.Add(gameplayTools);
             toolTabs.TabPages.AddRange(new[]{gameplayTab,scriptTab,alertTab});
+            var vialTab=new TabPage("Vial helper");
+            var vialHelp=new FlowLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(12),FlowDirection=FlowDirection.TopDown};
+            vialHelp.Controls.Add(new Label {AutoSize=true,Text="Fill a hovered backpack with six maximum vial purchases, then return it. No backpack assignments needed."});
+            vialHelp.Controls.Add(Button("Open vial helper",OpenVialPacking));vialTab.Controls.Add(vialHelp);toolTabs.TabPages.Add(vialTab);
             var toolsLayout=new TableLayoutPanel {Dock=DockStyle.Fill,RowCount=2,ColumnCount=1,Padding=new Padding(4)};
             toolsLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,36));toolsLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             var toolActions=new FlowLayoutPanel {Dock=DockStyle.Fill,WrapContents=false};
@@ -179,7 +188,11 @@ namespace LuaActions
             homeTab=new TabPage("Home");home=new BotHome(profileActions,inputOptions,
                 delegate{tabs.SelectedTab=homeTab;Start(true);},delegate{tabs.SelectedTab=skillingTab;Start(true);},TogglePause,Stop,
                 delegate{tabs.SelectedTab=settingsTab;},delegate{tabs.SelectedTab=routeTab;},delegate{tabs.SelectedTab=lootTab;},delegate{tabs.SelectedTab=skillingTab;},delegate{tabs.SelectedTab=toolsTab;},huntSettings.CreateQuickSettings(),delegate{tabs.SelectedTab=settingsTab;huntSettings.ShowManaPotionForSmokeTest();});homeTab.Controls.Add(home);
-            profilerPanel=new RuntimeProfilerPanel(runtimeProfiler);performanceTab=new TabPage("Leistung");performanceTab.Controls.Add(profilerPanel);
+            profilerPanel=new RuntimeProfilerPanel(runtimeProfiler);performanceTab=new TabPage("Leistung");
+            performanceViews=new TabControl {Dock=DockStyle.Fill};var timingPage=new TabPage("Timing profiler");timingPage.Controls.Add(profilerPanel);
+            insightsPanel=new HuntInsightsPanel(routeInsights);insightsPage=new TabPage("Hunt insights");insightsPage.Controls.Add(insightsPanel);performanceViews.TabPages.AddRange(new[]{timingPage,insightsPage});performanceTab.Controls.Add(performanceViews);
+            routePanel.OpenReport=delegate{tabs.SelectedTab=performanceTab;performanceViews.SelectedTab=insightsPage;insightsPanel.RefreshReport(latestPacing);};
+            insightsPanel.ShowWaypoint=delegate(int index){if(!routeInsights.Matches(editor.Text)){MessageBox.Show(this,"Load the route belonging to this report before selecting its waypoint.","Route report");return;}tabs.SelectedTab=routeTab;routePanel.SelectRow(index);};
             profilerPanel.MeasurementChanged+=delegate(bool enabled){
                 Log(enabled?"Live-Laufzeitmessung eingeschaltet.":"Live-Laufzeitmessung ausgeschaltet.");
                 if(!enabled&&profileRunTracked)CaptureRuntimeProfile("measurement disabled",true,!profilePauseCaptured);
@@ -301,7 +314,7 @@ namespace LuaActions
         }
         void RestoreSavedTab(SavedSession saved)
         {
-            if(toolTabs!=null)toolTabs.SelectedIndex=saved.ToolTabKey=="gameplay" ? 0 : saved.ToolTabKey=="lua" ? 1 : saved.ToolTabKey=="alerts" ? 2 : Math.Max(1,Math.Min(2,saved.ToolTab+1));
+            if(toolTabs!=null)toolTabs.SelectedIndex=saved.ToolTabKey=="gameplay" ? 0 : saved.ToolTabKey=="lua" ? 1 : saved.ToolTabKey=="alerts" ? 2 : saved.ToolTabKey=="packing" ? 3 : Math.Max(1,Math.Min(2,saved.ToolTab+1));
             if(!String.IsNullOrEmpty(saved.TabKey)) {
                 tabs.SelectedTab=saved.TabKey=="home" ? homeTab : saved.TabKey=="hunt" ? settingsTab : saved.TabKey=="loot" ? lootTab : saved.TabKey=="map" ? mapTab : saved.TabKey=="tools" ? toolsTab : saved.TabKey=="skilling" ? skillingTab : saved.TabKey=="performance" ? performanceTab : routeTab;
                 return;
@@ -488,6 +501,7 @@ namespace LuaActions
         }
         void Log(string text)
         {
+            if(routeInsights!=null)routeInsights.Log(text);
             var recorder=flightRecorder;if(recorder!=null)recorder.Event(text);
             if(gameplayTools!=null && text!=null && (text.StartsWith("Sorter ",StringComparison.Ordinal) || text.StartsWith("Sorter:",StringComparison.Ordinal)))gameplayTools.ReportSorterStatus(text);
             if(gameplayTools!=null && text!=null && text.StartsWith("After-combat looter",StringComparison.Ordinal))gameplayTools.ReportLooterStatus(text);
@@ -534,6 +548,7 @@ namespace LuaActions
         }
         void Drain()
         {
+            if(insightsPanel!=null&&insightsPanel.Visible&&DateTime.UtcNow>=nextInsightsRefresh){nextInsightsRefresh=DateTime.UtcNow.AddSeconds(1);insightsPanel.RefreshReport(latestPacing);}
             var map=Interlocked.Exchange(ref pendingDebugMap,null);
             if(map!=null) { if(map.FullDetail)debugMap.Apply(map);home.SetObservation(map); if(overlay!=null) { markerOrigin=map.Player; displayedMarkers=FilterMarkers(map.Markers); overlay.SetMarkers(displayedMarkers,markerOrigin); }
                 if(runtimeProfiler.Enabled&&(map.Action??"").StartsWith("step",StringComparison.Ordinal)&&!String.IsNullOrEmpty(map.MovementIntent)&&lastMovementIntent!=map.MovementIntent){
@@ -575,6 +590,7 @@ namespace LuaActions
         {
             if(editor.Text!=calibrationSource){calibrationSource=editor.Text;ReadCalibration(calibrationSource);}
             bool running = worker != null && worker.IsAlive;
+            if(insightsPanel!=null)insightsPanel.SetBusy(running);
             live.Visible=pauseButton.Visible=true;
             lootPanel.Enabled=!running;
             pauseButton.Enabled=running && pauseSession!=null;
@@ -930,6 +946,10 @@ namespace LuaActions
             bool useVirtualClicks = virtualClicks.Checked||useBackgroundInput;
             var selectedLootSpeed=useVirtualClicks?(VirtualLootSpeed)Math.Max(0,virtualLootSpeed.SelectedIndex):VirtualLootSpeed.Normal;
             string source;try {source=skilling ? skillingPanel.Source() : editor.Text;}catch(Exception e){Log(Error(e));return;}
+            bool insightsSupported=isLive&&!assistant&&!skilling&&HuntSettings.Supports(source);
+            bool collectRouteInsights=insightsSupported&&insightsPanel.AnalyzeRoute;
+            var pacing=insightsSupported&&insightsPanel.AutomaticTiming?new ClientResponsePacing(true,useBackgroundInput,selectedLootSpeed):null;
+            latestPacing=pacing;
             if(useBackgroundInput&&(!readClient||skilling||assistant||!HuntSettings.Supports(source))){Log("Experimental unfocused input currently supports native-data Hunts only.");return;}
             if(isLive&&!skilling&&!assistant&&HuntSettings.Supports(source)){try{var view=ViewCalibration.Read(source);if(view==null&&ViewCalibration.Required(source))throw new InvalidOperationException("Calibrate view on Home before using loot or skin clicks.");if(view!=null){string issue=view.Issue(Native.Bounds(game.Handle).Size);if(issue!=null)throw new InvalidOperationException(issue);}}catch(Exception error){Log(error.Message);runStatus=error.Message;UpdateButtons();return;}}
             LootSortSettings sortOptions=null;
@@ -979,8 +999,15 @@ namespace LuaActions
                 {
                     if (readClient)
                     {
-                        connection = new ClientData(game.Pid); var player = connection.Player();
+                        connection = new ClientData(game.Pid);
+                        connection.UiReadCancellation=token;
+                        connection.UiReadSafetyCheck=delegate {
+                            if(Native.StopHeld)throw new OperationCanceledException();
+                            PlayerSafety.RequireAlive(connection.Player());
+                        };
+                        var player = connection.Player();
                         ClientSelection.Require(game,connection.Info.Pid,player.Name);
+                        if(collectRouteInsights)routeInsights.Begin(source,player.Name,useBackgroundInput);
                         Log("Client connected: " + player.Name + " | PID " + game.Pid + " | HWND 0x" + game.Handle.ToInt64().ToString("X") + " | HP " + player.Health + "/" + player.MaxHealth + " | Mana " + player.Mana + "/" + player.MaxMana);
                     }
                     IActionSink sink;
@@ -997,7 +1024,7 @@ namespace LuaActions
                         if (token.WaitHandle.WaitOne(400)) token.ThrowIfCancellationRequested();
                         var liveSink = new LiveSink(game.Handle, game.Pid,virtualClicks:useVirtualClicks,virtualLootSpeed:selectedLootSpeed,background:useBackgroundInput,backgroundGuard:delegate {
                             if(ChatTypingGuard.Active(((IGroundUiData)connection).GroundUi()))throw new BackgroundInputUnavailableException("Unfocused hunt paused: close the game's chat input, then Resume.");
-                        });
+                        },adaptiveSpeed:pacing==null?null:(Func<VirtualLootSpeed>)delegate{return pacing.LootSpeed;});
                         if(useBackgroundInput)Log("Experimental unfocused hunt: keys and clicks target only the selected game window. Keep it open and non-minimized; F8 stops.");
                         else if(useVirtualClicks)Log("Experimental virtual mouse input enabled: clicks, runes, container controls, verified drags and scrolling. Keyboard input and game-focus requirements remain active.");
                         if(useVirtualClicks)Log("Virtual loot/skin speed: "+selectedLootSpeed+". Max removes artificial gesture delays; transfers and skin results still require observation.");
@@ -1018,13 +1045,14 @@ namespace LuaActions
                     else sink = dataOnly ? (IActionSink)new DataOnlySink() : new PreviewSink();
                     string sessionLibrary=Runner.LoadHuntLibrary(root);
                     if(isLive){flightLibraryHash=FlightRecorder.Hash(sessionLibrary);var recorder=new FlightRecorder();recorder.CaptureIntervalMs=recorderMode==1?200:500;recorder.Enabled=recorderMode!=2;flightRecorder=recorder;}
-                    new Runner(sink, Log, caveConfig, connection, sessionLibrary, sessionPause,delegate { return sessionSkinEnabled; },delegate { return sessionKiteDistance; },delegate(DebugMapFrame frame) { Interlocked.Exchange(ref pendingDebugMap,frame); },lootOptions,isLive ? new AdaptiveStore(root,Log) : null,isLive ? new GreetingStore(root,Log) : null) { Recorder=isLive ? flightRecorder : null,Profiler=runtimeProfiler,DebugDetailsRequested=delegate{return fullMapRequested;},ThrottleVisualDiagnostics=true,SortOptions=sortOptions,ExperimentalLootSpeed=isLive?selectedLootSpeed:VirtualLootSpeed.Normal,PreciseTargeting=isLive&&useVirtualClicks }.Run(source, token);
+                    new Runner(sink, Log, caveConfig, connection, sessionLibrary, sessionPause,delegate { return sessionSkinEnabled; },delegate { return sessionKiteDistance; },delegate(DebugMapFrame frame) { Interlocked.Exchange(ref pendingDebugMap,frame); },lootOptions,isLive ? new AdaptiveStore(root,Log) : null,isLive ? new GreetingStore(root,Log) : null) { ResponsePacing=pacing,RouteAnalysis=collectRouteInsights?routeInsights:null,Recorder=isLive ? flightRecorder : null,Profiler=runtimeProfiler,DebugDetailsRequested=delegate{return fullMapRequested;},ThrottleVisualDiagnostics=true,SortOptions=sortOptions,ExperimentalLootSpeed=isLive?selectedLootSpeed:VirtualLootSpeed.Normal,PreciseTargeting=isLive&&useVirtualClicks }.Run(source, token);
                     runStatus="Skript beendet."; Log(runStatus);
                 }
                 catch (OperationCanceledException) { runStatus="Gestoppt."; Log(runStatus); }
                 catch (Exception e) { runStatus=Error(e); Log(runStatus);if(isLive)SaveAutomaticReport(flightRecorder,flightLibraryHash,"runtime failure: "+runStatus); }
                 finally
                 {
+                    if(collectRouteInsights)try{routeInsights.EndAndSave();}catch(Exception error){Log("Route report could not be saved: "+error.Message);}
                     try { if (connection != null) connection.Dispose(); }
                     finally { if (isLive) { try { System.Media.SystemSounds.Beep.Play(); } catch { } } }
                 }

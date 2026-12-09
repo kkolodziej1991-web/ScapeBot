@@ -27,6 +27,35 @@ namespace LuaActions
             var player = ClientData.Decode(bytes, "Runara");
             Assert(player.Z == 6 && player.X == 63177 && player.Y == 31810, "position uses 16-bit floor, ignores struct padding");
             Assert(player.Health == 245 && player.Mana == 280 && player.MaxMana == 395, "current and maximum mana mapped separately");
+            int uiReads=0,uiChecks=0,uiWaits=0;long uiNow=0;
+            var afterLevel=UiSnapshotRecovery.Read(delegate {
+                return ClientData.ReadSnapshot(delegate {
+                    uiReads++;
+                    if(uiReads<=4)throw new UiSnapshotChangedException("Client UI changed during the snapshot; read again.");
+                    var leveled=(byte[])bytes.Clone();
+                    Put(leveled,0x6c0,BitConverter.GetBytes(260.0));Put(leveled,0x6c8,BitConverter.GetBytes(260.0));
+                    Put(leveled,0x6f8,BitConverter.GetBytes(400.0));Put(leveled,0x700,BitConverter.GetBytes(400.0));
+                    return ClientData.Decode(leveled,"Runara");
+                },"Game map UI");
+            },delegate{uiChecks++;},CancellationToken.None,delegate{return uiNow;},delegate(int ms){uiWaits++;uiNow+=ms;});
+            Assert(uiReads==5 && uiChecks==2 && uiWaits==1 && afterLevel.Health==260 && afterLevel.MaxHealth==260 && afterLevel.Mana==400 && afterLevel.MaxMana==400,
+                "level-up UI changes beyond three immediate reads recover with fresh increased HP/mana values");
+            uiReads=0;bool uiRejected=false;
+            try{UiSnapshotRecovery.Read<int>(delegate{uiReads++;throw new InvalidOperationException("Invalid HP data");},delegate{},CancellationToken.None);}
+            catch(InvalidOperationException){uiRejected=true;}
+            Assert(uiRejected && uiReads==1,"UI recovery never retries invalid stats or profile errors");
+            uiNow=0;uiReads=0;uiRejected=false;
+            try{UiSnapshotRecovery.Read<int>(delegate{uiReads++;throw new UiSnapshotChangedException("UI moving");},delegate{},CancellationToken.None,
+                delegate{return uiNow;},delegate(int ms){uiNow+=ms;});}
+            catch(UiSnapshotChangedException){uiRejected=true;}
+            Assert(uiRejected && uiNow==1500 && uiReads==61,"persistently unstable UI has a bounded recovery deadline");
+            using(var uiCancel=new CancellationTokenSource()) {
+                uiReads=0;uiRejected=false;
+                try{UiSnapshotRecovery.Read<int>(delegate{uiReads++;throw new UiSnapshotChangedException("UI moving");},delegate{},uiCancel.Token,
+                    delegate{return 0L;},delegate(int ms){uiCancel.Cancel();});}
+                catch(OperationCanceledException){uiRejected=true;}
+                Assert(uiRejected && uiReads==1,"Stop cancels UI recovery before another read or action");
+            }
             Put(bytes, 0x6c0, BitConverter.GetBytes(Double.NaN)); bool rejected = false;
             try { ClientData.Decode(bytes, "Runara"); } catch (InvalidOperationException) { rejected = true; }
             Assert(rejected, "invalid player stats fail explicitly");

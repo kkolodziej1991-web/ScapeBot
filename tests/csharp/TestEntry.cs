@@ -6,17 +6,22 @@ namespace LuaActions {
             try {
                 string root=AppDomain.CurrentDomain.BaseDirectory;string mode=args.Length==0?"All":args[0];
                 if(mode=="UI"){App.SmokeTest(root);return 0;}
+                if(mode=="Packing"){VialSellingTests.Run();VialPackingTests.Run();VialPackingTests.Smoke(root);return 0;}
                 if(mode=="Performance"){WorldTests.Benchmark(root);return 0;}
                 if(mode=="Project"){ProjectTests.Run(root);return 0;}
                 if(mode=="Background"){BackgroundInputTests.Run();return 0;}
+                if(mode=="Insights"){HuntInsightsTests.Run(root);HuntInsightsTests.Smoke(root);MainForm.PersistenceTest(root);return 0;}
                 if(mode=="Focus"){
                     var runner=new Runner(new DataOnlySink(),Console.WriteLine,new CaveConfig(),null,Runner.LoadHuntLibrary(root));
                     foreach(string test in new[]{"combat-first.lua","focus-target.lua","focus-pursuit.lua"})runner.Run(File.ReadAllText(Path.Combine(root,"tests",test)),System.Threading.CancellationToken.None);
                     return 0;
                 }
-                VirtualMouseTests.Run();BackgroundInputTests.Run();ContainerInputTests.Run();HealingSafetyTests.Run();
+                VirtualMouseTests.Run();BackgroundInputTests.Run();ContainerInputTests.Run();LootRecoveryTests.Run();HealingSafetyTests.Run();
                 if(mode=="Input")return 0;
                 ProjectTests.Run(root);
+                VialPackingTests.Run();
+                VialSellingTests.Run();
+                HuntInsightsTests.Run(root);
                 RuntimeProfilerTests.Run();RuntimeProfilerIntegrationTests.Run();RuntimeProfilerPanel.Test();RuntimeProfileStore.Test(root);
                 BufferedRuntimeLogTests.Run();MainForm.DiagnosticsUiTest(root);RuntimeProfilerIntegrationTests.VisualDemand(root);
                 ObservationTests.Run();GameplayToolsTests.Run(root);FlightRecorderTests.Run(root);NativeActionTests.Run(root);RoutePlannerTests.Run(root);

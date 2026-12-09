@@ -2419,7 +2419,7 @@ local function awaitingCorpse(p,s,w,now)
 end
 -- Compare complete loaded-map paths, allowing a small detour around obstacles.
 -- Unknown waypoint paths keep the conservative fallback instead of guessing.
-function Hunt.lootStep(p,s,w,now,routeGoal,target)
+function Hunt.lootStep(p,s,w,now,routeGoal,target,maxApproachSteps)
     local strict=p.lootBeforeRoute and p.loot and p.loot.enabled
     local priority=priorityLootTask(p,s,w,now)
     -- Special loot is strict only for this bounded approach. It can use the
@@ -2431,6 +2431,7 @@ function Hunt.lootStep(p,s,w,now,routeGoal,target)
     for _,c in ipairs(s.queue) do if c.movedByBot and not c.looted and distance(w.player,c)==0 then movedUnder=true end end
     local maxSteps=strictSearch and math.min(256,#w.tiles) or 2*((p.lootDistance or 3)-1)
     if movedUnder then maxSteps=math.max(1,maxSteps) end
+    if maxApproachSteps then maxSteps=math.min(maxSteps,maxApproachSteps) end
     local current=s.localPickup
     if priority and current and current.corpse~=priority and not current.corpse.lootPriority then s.localPickup=nil;current=nil end
     if current then
@@ -2603,6 +2604,8 @@ function Hunt.result(p,s,action,sent,now,w)
             return
         elseif sent=='pending' then
             CorpseLifecycle.loot(c,'awaiting',now)
+            c.cancelReasonLogged=nil
+            c.lootNativeKey=c.lootNativeKey or cell(c)..':'..c.id..':'..c.instance
             if s.lootOwner~=c then c.ownerAttackTried=nil end
             s.lootOwner=c
             -- The input adapter owns the 100 ms corpse-click deadline.
@@ -2623,7 +2626,7 @@ function Hunt.result(p,s,action,sent,now,w)
                 end
             end
             if s.lootOwner==c then s.lootOwner=nil end
-            c.lootPending=nil; c.retryAt=now+30000; c.routeDeferUntil=now+30000
+            c.lootPending=nil;c.lootNativeKey=nil; c.retryAt=now+30000; c.routeDeferUntil=now+30000
             if c.basicLootSent and w and w.selectedLootReady==false then c.retryAt=now;c.routeDeferUntil=nil end
             c.debugReason='selected loot unverified; inspect container/bag log'; s.corpseHold=nil
             recordDebug(s,c,'Selected loot deferred; task retained',now)
@@ -2632,7 +2635,7 @@ function Hunt.result(p,s,action,sent,now,w)
             CorpseLifecycle.loot(c,'verified',now)
             if s.lootOwner==c then s.lootOwner=nil end
             if w and not corpseExists(w,c) then rebindActiveLoot(s,c,activeLootReplacement(w,c)) end
-            c.lootPending=nil; c.lootVerified=true; sent=true
+            c.lootPending=nil;c.lootNativeKey=nil; c.lootVerified=true; sent=true
         else error('Unknown selective loot result') end
     end
     if action.kind=='moveCorpse' then
@@ -2827,11 +2830,11 @@ local function nextAction(p,s,w,now)
     if w.lootOwner~=nil then
         local previousOwner=s.lootOwner
         if w.lootOwner=='' then
-            if s.lootOwner then s.lootOwner.lootPending=nil;CorpseLifecycle.loot(s.lootOwner,'unverified',now) end
+            if s.lootOwner then s.lootOwner.lootPending=nil;s.lootOwner.lootNativeKey=nil;CorpseLifecycle.loot(s.lootOwner,'unverified',now) end
             s.lootOwner=nil
         elseif not s.lootOwner or cell(s.lootOwner)..':'..s.lootOwner.id..':'..s.lootOwner.instance~=w.lootOwner then
             s.lootOwner=nil
-            for _,c in ipairs(s.queue) do if cell(c)..':'..c.id..':'..c.instance==w.lootOwner then s.lootOwner=c;break end end
+            for _,c in ipairs(s.queue) do if cell(c)..':'..c.id..':'..c.instance==w.lootOwner or c.lootPending and c.lootNativeKey==w.lootOwner then s.lootOwner=c;break end end
         end
         if w.lootOwner~='' and not s.lootOwner then return {kind='cancelLoot',corpse=previousOwner,reason='loot owner is no longer tracked'} end
     end
@@ -2839,14 +2842,39 @@ local function nextAction(p,s,w,now)
     if foreign then beginForeignEscape(s,foreign,now,escapeCause) end
     local owner=s.lootOwner
     if s.escape and owner then return {kind='cancelLoot',corpse=owner,reason=escapePrefix(s.escape)..': aktive Loot-Transaktion abbrechen'} end
-    local lootFirst=p.lootBeforeCombat and p.loot and p.loot.enabled and not s.escape and not s.floorRecovery and not s.transition and not s.recovery and not s.stackMove and not w.healingBlocksSpells
-    if lootFirst and not owner and not player.walking and not (w.selectedLootReady==false and w.passLootEnabled==false) then
+    -- Healing's movement hold is handled above. A spell-only cooldown must
+    -- not give the next combat task priority over an easy corpse interaction.
+    local lootFirst=p.lootBeforeCombat and p.loot and p.loot.enabled and not s.escape and not s.floorRecovery and not s.transition and not s.recovery and not s.stackMove
+    if lootFirst and not owner and not (w.selectedLootReady==false and w.passLootEnabled==false) then
         for _,c in ipairs(s.queue) do
             if lootActionNeeded(p,w,c) and now<c.expires and now>=(c.retryAt or 0) and distance(player,c)==1 and corpseExists(w,c) and not covered(w,c) and accessibleCorpse(corpseTile(w,c),c) then
+                if player.walking then
+                    if c.createdAt and now-c.createdAt<=1000 then
+                        local settling=s.lootFirstSettle
+                        if not settling or settling.instance~=c.instance then settling={instance=c.instance,untilTime=now+750};s.lootFirstSettle=settling end
+                        if now<settling.untilTime then return {kind='wait',ms=25,reason='loot first: fresh kill movement settling'} end
+                    end
+                else
+                s.lootFirstSettle=nil
                 if (w.corpseInputReadyInMs or 0)>0 then return {kind='wait',ms=math.min(25,w.corpseInputReadyInMs),reason='loot first: input settling'} end
                 return {kind='loot',corpse=c,reason='loot killed mob before next target'}
+                end
             end
         end
+    end
+    local urgentLootThreat=false
+    if lootFirst and p.experimentalKiting then
+        for _,v in ipairs(w.creatures) do if Hunt.matches(p,v) and Hunt.clearShot(w,player,v) and
+            distance(player,v)<math.min(p.kiteDistance or 3,p.attackRange or 1) then urgentLootThreat=true;break end end
+    end
+    if lootFirst and not urgentLootThreat and not owner and w.targetId==0 and not player.walking and
+        not (w.selectedLootReady==false and w.passLootEnabled==false) and
+        (not s.localPickup or distance(player,s.localPickup.corpse)<=3) then
+        local closeProfile={}
+        for k,v in pairs(p) do closeProfile[k]=v end
+        closeProfile.lootDistance=math.min(3,p.lootDistance or 3);closeProfile.lootBeforeRoute=true
+        local pickup=Hunt.lootStep(closeProfile,s,w,now,p.route[s.index],nil,2)
+        if pickup and pickup.kind=='step' then pickup.reason='loot first: nearby corpse before next target';return pickup end
     end
     local combat=not (lootFirst and owner) and combatFirst(p,s,w,now)
     if combat then return combat end
@@ -2857,7 +2885,10 @@ local function nextAction(p,s,w,now)
         local exactGround=corpseExists(w,owner)
         local refreshedGround=not exactGround and w.lootPhase and w.lootPhase~='Idle' and activeLootReplacement(w,owner) or nil
         if distance(player,owner)~=1 or (not exactGround and not refreshedGround) or now>=owner.expires or (w.lootAgeMs or 0)>=14000 then
-            return {kind='cancelLoot',corpse=owner,reason='loot interrupted by movement, changed corpse or deadline'}
+            local why=distance(player,owner)~=1 and 'player left adjacency' or
+                (not exactGround and not refreshedGround) and 'ground identity missing or ambiguous' or
+                now>=owner.expires and 'corpse task expired' or 'transaction exceeded 14 seconds'
+            return {kind='cancelLoot',corpse=owner,reason=why..'; player='..cell(player)..'; corpse='..cell(owner)..'; expected='..owner.id..'@'..owner.instance..'; phase='..tostring(w.lootPhase)}
         end
         local urgent=false;local attackable=false
         for _,v in ipairs(w.creatures) do if Hunt.matches(p,v) and Hunt.clearShot(w,player,v) then
@@ -4016,6 +4047,10 @@ function Hunt.run(profile)
         elseif action.kind=='wait' then if w.preciseTargeting then World.combatWait(group=='combat' and math.min(action.ms,5) or action.ms,action.reason or 'hunt wait') else bot.wait(action.ms,action.reason or 'hunt wait') end
         elseif action.kind=='log' then bot.log(action.message)
         elseif action.kind=='cancelLoot' then
+            if not action.corpse or not action.corpse.cancelReasonLogged then
+                bot.log('Loot cancellation: '..(action.reason or 'unspecified'))
+                if action.corpse then action.corpse.cancelReasonLogged=true end
+            end
             local cancelled=World.cancelLoot()
             if not Hunt.cancelLootResult(profile,s,action,cancelled,World.now(),w) then bot.wait(25) end
         elseif action.kind=='skin' or action.kind=='loot' or action.kind=='lootStack' or action.kind=='moveCorpse' then

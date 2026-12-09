@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Text;
+using System.Threading;
 
 namespace LuaActions
 {
@@ -60,6 +61,7 @@ namespace LuaActions
         public Rectangle ClientBounds;
         public readonly List<ContainerUiWindow> Windows=new List<ContainerUiWindow>();
         public readonly List<ContainerUiBagItem> BackpackItems=new List<ContainerUiBagItem>();
+        public readonly List<ContainerUiBagItem> EmptyBackpackSlots=new List<ContainerUiBagItem>();
     }
     public sealed class ContainerUiBagItem {
         public int ItemId,ParentWindow=-1,ParentType,Slot=-1,OpenWindow=-1;
@@ -67,24 +69,26 @@ namespace LuaActions
         public Rectangle Bounds;
     }
     public sealed partial class ClientData : IGroundUiData,IContainerUiData {
+        internal CancellationToken UiReadCancellation;
+        internal Action UiReadSafetyCheck;
         UiWidgetSnapshot IGroundUiData.GroundUi() {
-            return ReadSnapshot(delegate {
+            return UiSnapshotRecovery.Read(delegate{return ReadSnapshot(delegate {
                 var reader=new ClientUiReader(delegate(long a,int n){return ReadClient(a,n);},Info.Base,profile);
                 var tree=reader.Read();reader.Verify();return tree;
-            },"Game map UI");
+            },"Game map UI");},UiReadSafetyCheck,UiReadCancellation);
         }
         public ContainerUiSnapshot ContainerUi() {
             var timer=Stopwatch.StartNew();
-            var result=ReadSnapshot(delegate {
+            var result=UiSnapshotRecovery.Read(delegate{return ReadSnapshot(delegate {
                 var player=Player();var before=Containers();
                 var reader=new ClientUiReader(delegate(long a,int n){return ReadClient(a,n);},Info.Base,profile);
                 var tree=reader.Read();var after=Containers();
-                if(!ContainerUiMatcher.SameContainers(before,after))throw new InvalidOperationException("Container changed during the UI snapshot.");
+                if(!ContainerUiMatcher.SameContainers(before,after))throw new UiSnapshotChangedException("Container changed during the UI snapshot.");
                 reader.Verify();
                 var snapshot=ContainerUiMatcher.Match(tree,after,delegate(int id){return Flags(id)[4];});
                 snapshot.Character=player.Name;snapshot.Pid=Info.Pid;snapshot.WidgetCount=reader.WidgetCount;
                 return snapshot;
-            },"Container UI");
+            },"Container UI");},UiReadSafetyCheck,UiReadCancellation);
             result.ElapsedMs=(int)timer.ElapsedMilliseconds;return result;
         }
     }
@@ -128,7 +132,7 @@ namespace LuaActions
             foreach(var block in guards) {
                 var b=Bytes(block.Address+block.First,block.End-block.First);
                 foreach(var g in block.Fields)for(int i=0;i<g.Bytes.Length;i++)
-                    if(b[g.Offset-block.First+i]!=g.Bytes[i])throw new InvalidOperationException("Client UI changed during the snapshot; read again.");
+                    if(b[g.Offset-block.First+i]!=g.Bytes[i])throw new UiSnapshotChangedException("Client UI changed during the snapshot; read again.");
             }
         }
         static Rectangle Rect(byte[] b,int at) {
@@ -144,6 +148,14 @@ namespace LuaActions
             if(length==0)return "";
             var b=capacity<16 ? h : StableBytes(Ptr(h,0x20),(int)length);
             try{return new UTF8Encoding(false,true).GetString(b,capacity<16 ? 0x20 : 0,(int)length);}catch(DecoderFallbackException){throw new InvalidOperationException("UI-ID ist kein UTF-8.");}
+        }
+        internal string Text(UiWidgetSnapshot widget){
+            if(widget==null)throw new InvalidOperationException("Required NPC trade field is unavailable.");
+            var h=StableBytes(widget.Address+0x3D0,32);long length=Ptr(h,16),capacity=Ptr(h,24);
+            if(length<0||length>1024||capacity<length||capacity>65535)throw new InvalidOperationException("Invalid trade widget text.");
+            if(length==0)return "";
+            var data=capacity<16?h:StableBytes(Ptr(h,0),(int)length);
+            return new UTF8Encoding(false,true).GetString(data,0,(int)length);
         }
         public UiWidgetSnapshot Read() {
             long root=Ptr(StableBytes(image+ClientProfile.Rva(profile,0xF00610),8),0);
@@ -266,6 +278,12 @@ namespace LuaActions
         }
         static void CollectBackpacks(UiWidgetSnapshot node,UiWidgetSnapshot root,string path,ContainerUiSnapshot snapshot,Func<int,bool> isContainer){
             if(!node.Visible)return;path+="/"+(node.Id??"");
+            if(node.IsItem&&!node.Virtual&&node.Enabled&&node.ItemAddress==0&&node.Bounds.Width>0&&node.Bounds.Height>0&&root.Bounds.Contains(node.Bounds)&&BackpackHit(root,node)&&
+                (path.EndsWith("/inventoryPanel/slot3",StringComparison.Ordinal)||path.EndsWith("/inventoryPanel/slotBack",StringComparison.Ordinal)||System.Text.RegularExpressions.Regex.IsMatch(path,@"/contentsPanel/item\d+$"))){
+                var empty=new ContainerUiBagItem {ItemId=0,Instance="0",Bounds=node.Bounds,WidgetPath=path};
+                foreach(var window in snapshot.Windows)foreach(var slot in window.Slots)if(slot.IdentityMatched&&slot.Visible&&slot.Unobstructed&&slot.ItemId==0&&slot.Bounds==node.Bounds){empty.ParentWindow=window.Container.Id;empty.Slot=slot.Slot;}
+                snapshot.EmptyBackpackSlots.Add(empty);
+            }
             if(node.IsItem&&!node.Virtual&&node.Enabled&&node.ItemAddress!=0&&node.ItemId>0&&node.Bounds.Width>0&&node.Bounds.Height>0&&root.Bounds.Contains(node.Bounds)&&isContainer(node.ItemId)&&BackpackHit(root,node)){
                 var item=new ContainerUiBagItem {ItemId=node.ItemId,Instance=node.ItemAddress.ToString("X"),Bounds=node.Bounds,WidgetPath=path};bool corpse=false;
                 foreach(var window in snapshot.Windows){if(window.Container.ItemInstance==item.Instance){item.OpenWindow=window.Container.Id;corpse=window.CorpseCandidate;}foreach(var slot in window.Slots)if(slot.IdentityMatched&&slot.ItemId==item.ItemId&&slot.Bounds==item.Bounds){item.ParentWindow=window.Container.Id;item.ParentType=window.Container.ItemId;item.ParentName=window.Container.Name;item.Slot=slot.Slot;}}

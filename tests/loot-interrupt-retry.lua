@@ -13,11 +13,14 @@ c.basicLootSent=true;Hunt.result(p,s,a,'pending',0,w)
 w.lootOwner='101:100:7:4249:body';w.lootPhase='AwaitingOpen';w.lootAgeMs=100
 tile(w,101,100).items[2].instance='opened-refresh'
 a=Hunt.next(p,s,w,100)
-check(c.instance=='opened-refresh' and a.kind=='cancelLoot','safe ground refresh interrupts the old native transaction key')
-check(a.corpse==c,'orphaned native ownership retains its logical corpse for cancellation bookkeeping')
+check(c.instance=='opened-refresh' and a.kind=='loot' and c.lootNativeKey==w.lootOwner,'safe ground refresh retains the native transaction key and continues looting')
+w.player.x=98
+a=Hunt.next(p,s,w,105)
+check(a.kind=='cancelLoot' and a.corpse==c and a.reason:find('player left adjacency',1,true),'real movement still cancels with a concrete diagnostic reason')
 Hunt.cancelLootResult(p,s,a,true,110,w)
 check(c.basicLootSent and not c.lootPending and not c.looted and c.lifecycle.loot=='unverified','completed interrupted cleanup clears pending ownership while preserving basic and unverified item evidence')
 w.lootOwner='';w.lootPhase='Idle';w.lootAgeMs=0
+w.player.x=100
 a=Hunt.next(p,s,w,200)
 check(a.kind~='loot' and not a.corpse,'interrupted basic-only opening is not sent again after cleanup')
 

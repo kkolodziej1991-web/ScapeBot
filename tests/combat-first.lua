@@ -103,3 +103,33 @@ check(Hunt.next(p,s,w,250).kind=='wait','healing still overrides loot-first')
 p,s,w,enemy,c=fixture();p.lootBeforeCombat=true
 c.retryAt=1000
 check(Hunt.next(p,s,w,100).selectTarget~=nil,'deferred corpses do not block combat in loot-first mode')
+
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;c.createdAt=0;w.player.walking=true
+local settling=Hunt.next(p,s,w,100)
+check(settling.kind=='wait' and settling.reason=='loot first: fresh kill movement settling','fresh adjacent kill briefly reserves movement settlement before new target acquisition')
+w.player.walking=false
+check(Hunt.next(p,s,w,150).kind=='loot','settled player loots immediately without a fixed extra sleep')
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;c.createdAt=0;w.player.walking=true
+Hunt.next(p,s,w,100)
+check(Hunt.next(p,s,w,400).kind=='wait','fresh kill keeps priority while a normal movement step finishes')
+check(Hunt.next(p,s,w,850).selectTarget~=nil,'movement settlement reservation expires after 750 milliseconds')
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;c.createdAt=0;w.player.walking=true;w.healingBlocksMovement=true
+check(Hunt.next(p,s,w,100).reason=='healing recovery','healing overrides the fresh-kill settlement reservation')
+
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;w.healingBlocksSpells=true
+check(Hunt.next(p,s,w,100).kind=='loot','spell-only healing cooldown does not remove adjacent loot priority')
+
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true
+for _,t in ipairs(w.tiles) do if t.x==c.x and t.y==c.y then t.items={} end end
+c.x=103
+for _,t in ipairs(w.tiles) do if t.x==c.x and t.y==c.y then t.items={{id=c.id,instance=c.instance,container=true,dragTop=true}} end end
+local approach=Hunt.next(p,s,w,100)
+check(approach.kind=='step' and approach.key=='RIGHT' and approach.corpse==c,'nearby corpse gets a bounded approach before selecting the next monster')
+w.player.x=102
+check(Hunt.next(p,s,w,200).kind=='loot','nearby corpse approach finishes with opening rather than selecting the next monster')
+
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true
+for _,t in ipairs(w.tiles) do if t.x==c.x and t.y==c.y then t.items={} end end
+c.x=105
+for _,t in ipairs(w.tiles) do if t.x==c.x and t.y==c.y then t.items={{id=c.id,instance=c.instance,container=true,dragTop=true}} end end
+check(Hunt.next(p,s,w,100).selectTarget~=nil,'far corpses do not delay the next combat target')

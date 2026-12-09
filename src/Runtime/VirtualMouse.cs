@@ -23,13 +23,14 @@ namespace LuaActions {
         readonly Action check,controls,cancel;
         readonly Action<int> wait;
         readonly Point original;
+        readonly bool allowCursorMovement;
         Point position;
         bool held;
         readonly Point? abortPoint;bool redirectAbort;
-        public VirtualMouse(Action<uint,Point,uint> send,Func<Point> cursor,Action<Point> owns,Action check,Action controls,Action cancel,Action<int> wait,Point? abortPoint=null) {
-            this.send=send;this.cursor=cursor;this.owns=owns;this.check=check;this.controls=controls;this.cancel=cancel;this.wait=wait;this.abortPoint=abortPoint;original=cursor();
+        public VirtualMouse(Action<uint,Point,uint> send,Func<Point> cursor,Action<Point> owns,Action check,Action controls,Action cancel,Action<int> wait,Point? abortPoint=null,bool allowCursorMovement=false) {
+            this.send=send;this.cursor=cursor;this.owns=owns;this.check=check;this.controls=controls;this.cancel=cancel;this.wait=wait;this.abortPoint=abortPoint;this.allowCursorMovement=allowCursorMovement;original=allowCursorMovement?Point.Empty:cursor();
         }
-        void Stable(Point target) {Native.RequireCursor(original,cursor());owns(target);}
+        void Stable(Point target) {if(!allowCursorMovement)Native.RequireCursor(original,cursor());owns(target);}
         void Move(Point target) {check();Stable(target);send(0x200,target,held?1u:0u);position=target;}
         void Down(bool right) {check();controls();Stable(position);send(0x200,position,0);held=true;send(right?0x204u:0x201u,position,right?2u:1u);}
         void Up(bool right,bool completed) {

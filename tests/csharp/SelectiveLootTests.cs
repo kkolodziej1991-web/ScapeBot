@@ -346,7 +346,9 @@ assert(World.loot(c,v)=='deferred')",CancellationToken.None);
             Check(Tick(session,data,0)=="deferred" && sink.Drags==0 && sink.Closes==0,"an already-open unrelated corpse window is not adopted or closed");
             data=new Data {CloseWorks=false};data.Source.Clear();sink=new Sink(data);session=new SelectiveLootSession(Config(),data,sink,delegate{});
             Tick(session,data,0);Tick(session,data,100);
-            Check(Tick(session,data,1700)=="deferred","failed close acknowledgement does not masquerade as a finished transaction");
+            Check(Tick(session,data,1700)=="pending" && sink.Closes==2,"failed close acknowledgement retries the owned window without declaring completion");
+            Check(Tick(session,data,2500)=="pending" && sink.Closes==3,"owned completion close is retried at most twice");
+            Check(Tick(session,data,3300)=="deferred" && sink.Closes==3,"failed close acknowledgement remains unverified after the bounded retries");
             data=new Data();sink=new Sink(data);session=new SelectiveLootSession(Config(),data,sink,delegate{});
             using(var cancellation=new CancellationTokenSource()) {cancellation.Cancel();bool stopped=false;try {session.Tick("x",18190,0,delegate {throw new Exception("Opened after cancellation");},delegate{return true;},cancellation.Token);}catch(OperationCanceledException){stopped=true;}Check(stopped && sink.Drags==0,"cancelled selective loot emits no input");}
             data=new Data();sink=new Sink(data);session=new SelectiveLootSession(Config(),data,sink,delegate{});

@@ -13,16 +13,57 @@ namespace LuaActions {
             public Action<uint> AfterSend;
             public Action<int> AfterWait;
             public bool Valid=true,Covered,Held,Focus=true;
-            public int Cancels,Verifies;public long Time;
-            public VirtualMouse Mouse(Point? abortPoint=null) {return new VirtualMouse(delegate(uint m,Point p,uint b){Messages.Add(m);Points.Add(p);Buttons.Add(b);if(AfterSend!=null)AfterSend(m);},
-                delegate{return Cursor;},delegate(Point p){if(Covered)throw new InvalidOperationException("Covered");},
+            public int Cancels,Verifies,CursorReads;public long Time;
+            public VirtualMouse Mouse(Point? abortPoint=null,bool allowCursorMovement=false) {return new VirtualMouse(delegate(uint m,Point p,uint b){Messages.Add(m);Points.Add(p);Buttons.Add(b);if(AfterSend!=null)AfterSend(m);},
+                delegate{CursorReads++;return Cursor;},delegate(Point p){if(Covered)throw new InvalidOperationException("Covered");},
                 delegate{if(!Focus)throw new InvalidOperationException("Focus lost");},delegate{if(Held)throw new ControlsHeldException();},
-                delegate{Cancels++;},delegate(int ms){Time+=ms;if(AfterWait!=null)AfterWait(ms);},abortPoint);}
+                delegate{Cancels++;},delegate(int ms){Time+=ms;if(AfterWait!=null)AfterWait(ms);},abortPoint,allowCursorMovement);}
             public void Verify(){Verifies++;if(!Valid)throw new InputTargetChangedException("Stale slot",null);}
         }
         static void Check(bool ok,string message){if(!ok)throw new Exception(message);Console.WriteLine("PASS: virtual mouse "+message);}
         static void Reject(Action action,string message){bool caught=false;try{action();}catch(Exception e){if(!(e is InvalidOperationException)&&!(e is OperationCanceledException))throw;caught=true;}Check(caught,message);}
+        static void MovingCursorTests(){
+            var target=new Point(-500,300);var destination=new Point(-350,400);
+            foreach(bool right in new[]{false,true}){
+                var f=new Fixture();Point original=f.Cursor;
+                f.AfterSend=delegate(uint message){f.Cursor.Offset(17,-9);};f.AfterWait=delegate(int ms){f.Cursor.Offset(-3,4);};
+                f.Mouse(allowCursorMovement:true).Click(target,right,50,f.Verify,CancellationToken.None);
+                Check(f.Cursor!=original&&f.CursorReads==0&&f.Verifies==1&&f.Messages[f.Messages.Count-1]==(right?0x205u:0x202u)&&f.Points.TrueForAll(p=>p==target),
+                    "packing "+(right?"right":"left")+" click keeps its virtual target while the desktop cursor moves freely");
+            }
+            foreach(var speed in new[]{VirtualLootSpeed.Normal,VirtualLootSpeed.Fast,VirtualLootSpeed.Max}){
+                var f=new Fixture();int validates=0;
+                f.AfterSend=delegate(uint message){f.Cursor.Offset(17,-9);};f.AfterWait=delegate(int ms){f.Cursor.Offset(-3,4);};
+                bool moved=f.Mouse(allowCursorMovement:true).Drag(target,destination,delegate{validates++;return f.Valid;},true,CancellationToken.None,speed);
+                Check(moved&&validates==3&&f.CursorReads==0&&f.Cancels==0&&f.Messages[f.Messages.Count-1]==0x202&&f.Points[f.Points.Count-1]==destination,
+                    "packing "+speed+" drag verifies all stages and releases at the destination despite physical movement");
+            }
+            foreach(int delta in new[]{120,-120}){
+                var f=new Fixture();f.AfterWait=delegate(int ms){f.Cursor.Offset(60,40);};
+                f.Mouse(allowCursorMovement:true).Scroll(target,delta,f.Verify,CancellationToken.None);
+                Check(f.CursorReads==0&&f.Verifies==1&&f.Messages[f.Messages.Count-1]==0x20A&&f.Points.TrueForAll(p=>p==target),
+                    "packing scroll "+delta+" remains virtual while the desktop cursor moves");
+            }
+            foreach(string reason in new[]{"stale","covered","held","focus","stop"}){
+                var f=new Fixture();using(var stop=new CancellationTokenSource()){
+                    Action verify=delegate{f.Verify();f.Cursor.Offset(20,0);if(reason=="covered")f.Covered=true;if(reason=="held")f.Held=true;if(reason=="focus")f.Focus=false;if(reason=="stop")stop.Cancel();};
+                    if(reason=="stale")f.Valid=false;
+                    Reject(delegate{f.Mouse(allowCursorMovement:true).Click(target,true,75,verify,stop.Token);},"packing still rejects "+reason+" input when cursor movement is allowed");
+                    Check(!f.Messages.Contains(0x204),"packing "+reason+" rejection sends no button-down");
+                }
+            }
+            foreach(bool stale in new[]{false,true}){
+                var f=new Fixture();using(var stop=new CancellationTokenSource()){
+                    f.AfterSend=delegate(uint message){f.Cursor.Offset(20,0);if(message==0x201){if(stale)f.Valid=false;else stop.Cancel();}};
+                    var mouse=f.Mouse(allowCursorMovement:true);
+                    if(stale)Check(!mouse.Drag(target,destination,delegate{return f.Valid;},true,stop.Token,VirtualLootSpeed.Max),"packing rejects a changed drop target while the physical cursor moves");
+                    else Reject(delegate{mouse.Drag(target,destination,delegate{return f.Valid;},true,stop.Token,VirtualLootSpeed.Max);},"packing observes Stop during a virtual drag with physical cursor movement");
+                    Check(f.Cancels==1&&f.Messages[f.Messages.Count-1]==0x202,"packing aborted drag releases its virtual button while the physical cursor moves");
+                }
+            }
+        }
         public static void Run() {
+            MovingCursorTests();
             foreach(var lootSpeed in new[]{VirtualLootSpeed.Normal,VirtualLootSpeed.Fast,VirtualLootSpeed.Max}) {
                 var f=new Fixture();long downAt=0;bool attackRegistered=false;
                 f.AfterSend=delegate(uint message){if(message==0x204)downAt=f.Time;if(message==0x205)attackRegistered=f.Time-downAt>=15;};

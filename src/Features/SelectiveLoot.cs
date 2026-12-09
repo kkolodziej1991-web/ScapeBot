@@ -196,6 +196,9 @@ namespace LuaActions
         ContainerFrame frame;
         int sourceType,childType,openedChildren;
         string sourceRootInstance;
+        string retainedSourceInstance,retainedSourceRoot;
+        int retainedSourceType,retainedCloseAttempts;
+        long retainedCloseAt;
         readonly LootOptions config; readonly IContainerData data; readonly IWindowActionSink sink; readonly IItemDragSink transfer; readonly Action<string> log;
         readonly List<int> selected;
         readonly Dictionary<int,string> corpseFood;
@@ -211,6 +214,9 @@ namespace LuaActions
         long? readFailureSince;
         long? cleanupStarted;
         int clickRechecks;
+        int openingRetries;
+        public Action<string,long,bool> ResponseObserved;
+        long phaseStarted;
         readonly List<string> relevantItems=new List<string>();
         readonly HashSet<int> windowsBeforeOpen=new HashSet<int>();
         public int VerifiedTransfers {get;private set;}
@@ -248,7 +254,7 @@ namespace LuaActions
                         log("Loot cleanup unconfirmed after three close attempts; unfinished corpse retained and movement released. Inspect and close the corpse window manually.");
                         Clear();return true;
                     }
-                    CloseSource(token);deadline=now+750;attempts++;
+                    CloseSource(token,true);deadline=now+750;attempts++;
                     log("Loot cleanup retry: interrupted corpse window is still open; verified close sent again.");
                 }
                 return false;
@@ -268,7 +274,7 @@ namespace LuaActions
                 Adopt(source);
             }
             if(Owns(source) && WindowValid()) {
-                CloseSource(token);phase=LootPhase.AwaitingCancelClose;deadline=now+750;attempts=1;
+                CloseSource(token,true);phase=LootPhase.AwaitingCancelClose;deadline=now+750;attempts=1;
                 log("Loot interaction interrupted; unfinished corpse retained; owned container close sent and will be verified.");
                 return false;
             }
@@ -311,9 +317,9 @@ namespace LuaActions
         }
         bool CompletePage(ContainerSnapshot c) {return c!=null && c.FirstIndex==0 && c.TotalSize==c.Items.Length;}
         bool WindowValid() {sink.Check();return config.AutomaticSlots || sink.ClientSize.Width==config.Width && sink.ClientSize.Height==config.Height;}
-        void CloseSource(CancellationToken token) {
+        void CloseSource(CancellationToken token,bool cleanup=false) {
             var slots=sink as IContainerSlotInput;
-            if(config.AutomaticSlots) {if(slots==null)throw new InvalidOperationException("Automatic loot requires verified client UI data.");slots.CloseSource(token);}
+            if(config.AutomaticSlots) {if(slots==null)throw new InvalidOperationException("Automatic loot requires verified client UI data.");var cleanupSink=sink as IContainerCleanupSink;if(cleanup&&cleanupSink!=null)cleanupSink.CloseOwnedSource(token);else slots.CloseSource(token);}
             else sink.Click(config.CloseX,config.CloseY,"left",token);
         }
         // Explicit test entry: adopt only the already-open root corpse. The same
@@ -336,7 +342,11 @@ namespace LuaActions
         void Clear() {key=null;sourceInstance=null;sourceRootInstance=null;destinationInstance=null;destinationRootInstance=null;basicOnlyReason=null;phase=LootPhase.Idle;attempts=0;clickRechecks=0;readFailureSince=null;cleanupStarted=null;parents.Clear();frame=null;openedChildren=0;novelLoot=false;novelMonster=novelBaselineMonster=null;novelBaseline.Clear();attemptedFood.Clear();foodId=beforeFood=0;foodName=null;windowsBeforeOpen.Clear();}
         bool Owns(ContainerSnapshot c) {return c!=null && c.Instance==sourceInstance && c.ItemId==sourceType && c.ItemInstance==sourceRootInstance;}
         void AdoptReturnedParent(ContainerSnapshot source){if(phase!=LootPhase.AwaitingParent||parents.Count==0||source==null||Owns(source)||!CompletePage(source))return;var expected=parents.Peek();if(source.ItemId!=expected.Type||source.Name!=expected.Name||Contents(source)!=expected.Contents)return;frame=parents.Pop();Adopt(source);phase=LootPhase.SelectingItem;log("Loot returned to: "+source.Name+"; matched parent retained through interruption.");}
-        void Adopt(ContainerSnapshot c) {sourceInstance=c.Instance;sourceRootInstance=c.ItemInstance;sourceType=c.ItemId;}
+        void Adopt(ContainerSnapshot c) {
+            sourceInstance=c.Instance;sourceRootInstance=c.ItemInstance;sourceType=c.ItemId;
+            if(retainedSourceInstance!=c.Instance || retainedSourceRoot!=c.ItemInstance)retainedCloseAttempts=0;
+            retainedSourceInstance=c.Instance;retainedSourceRoot=c.ItemInstance;retainedSourceType=c.ItemId;
+        }
         void LogContents(ContainerSnapshot c) {
             AddNovelItems(c);
             var entries=new List<string>();
@@ -374,7 +384,7 @@ namespace LuaActions
         string Defer(string message,ContainerSnapshot source,CancellationToken token) {
             log("Loot pending: "+message);
             // Only close the window this transaction actually opened.
-            if(Owns(source) && WindowValid()) CloseSource(token);
+            if(Owns(source) && WindowValid()) CloseSource(token,true);
             Clear();return "deferred";
         }
         string DestinationIssue(ContainerSnapshot dest) {
@@ -386,7 +396,15 @@ namespace LuaActions
         public string Tick(string corpseKey,int itemId,long now,Func<bool> open,Func<bool> worldValid,CancellationToken token,string monsterName=null)
         {
             try {
-                var result=TickCore(corpseKey,itemId,now,open,worldValid,token,monsterName);clickRechecks=0;return result;
+                var previous=phase;int transfers=VerifiedTransfers;long previousDeadline=deadline;
+                var result=TickCore(corpseKey,itemId,now,open,worldValid,token,monsterName);clickRechecks=0;
+                if(ResponseObserved!=null){
+                    if((previous==LootPhase.AwaitingOpen||previous==LootPhase.AwaitingChild||previous==LootPhase.AwaitingParent)&&phase!=previous&&result!="deferred"&&result!="busy")ResponseObserved("Window",now-phaseStarted,true);
+                    if(previous==LootPhase.AwaitingTransfer&&VerifiedTransfers>transfers)ResponseObserved("Transfer",now-phaseStarted,true);
+                    if(result=="deferred"&&now>=previousDeadline&&(previous==LootPhase.AwaitingOpen||previous==LootPhase.AwaitingTransfer))ResponseObserved(previous==LootPhase.AwaitingOpen?"Window":"Transfer",now-phaseStarted,false);
+                }
+                if(previous!=phase||VerifiedTransfers>transfers)phaseStarted=now;
+                return result;
             } catch(InputTargetChangedException e) {
                 sink.Check();token.ThrowIfCancellationRequested();
                 log("Loot click recheck pending: "+e.Message);
@@ -426,6 +444,16 @@ namespace LuaActions
             if(key!=null && basicOnlyReason==null && destinationIssue!=null)return Defer(destinationIssue,source,token);
             if(key==null) {
                 if(source!=null) {
+                    if(config.AutomaticSlots && source.Id!=config.DestinationContainerId &&
+                        now>=started && now-started<60000 &&
+                        !String.IsNullOrEmpty(retainedSourceInstance) && !String.IsNullOrEmpty(retainedSourceRoot) &&
+                        source.Instance==retainedSourceInstance && source.ItemInstance==retainedSourceRoot && source.ItemId==retainedSourceType &&
+                        retainedCloseAttempts<3) {
+                        if(now<retainedCloseAt)return "deferred";
+                        Adopt(source);CloseSource(token,true);retainedCloseAttempts++;retainedCloseAt=now+750;
+                        log("Loot recovery: close sent for previously owned corpse window "+source.Id+"; attempt "+retainedCloseAttempts+"/3. New corpse remains pending.");
+                        Clear();return "deferred";
+                    }
                     bool corpseWindow=new ContainerUiWindow {Container=source}.CorpseCandidate || config.KnownIds().Contains(source.ItemId) || source.ItemId==itemId;
                     if(!config.AutomaticSlots || !(sink is IContainerSourceRebindSink) || corpseWindow)
                         return Defer("assigned corpse window "+source.Id+" is already open: "+source.Name+" (type "+source.ItemId+"); close the corpse or reassign its window before starting this loot attempt",null,token);
@@ -436,7 +464,7 @@ namespace LuaActions
                 if(!worldValid() || !open()) {Clear();return "deferred";}
                 BasicLootKey=corpseKey;
                 if(basicOnlyReason!=null)log("Loot: basic corpse right-click sent; selected item transfer deferred: "+basicOnlyReason+". Item collection remains unverified.");
-                phase=LootPhase.AwaitingOpen;deadline=now+2000;return "pending";
+                openingRetries=0;phase=LootPhase.AwaitingOpen;deadline=now+2000;return "pending";
             }
             if(basicOnlyReason==null && (dest.Instance!=destinationInstance || dest.ItemInstance!=destinationRootInstance)) return Defer("destination bag was replaced",source,token);
             if(phase==LootPhase.AwaitingClose) {
@@ -446,11 +474,25 @@ namespace LuaActions
                     log("Loot verified: no selected items remain in the checked corpse containers.");return "complete";
                 }
                 if(!Owns(source)) {Clear();return "deferred";}
-                if(now>=deadline) return Defer("corpse window did not close; check that its close button is visible",null,token);
+                if(now>=deadline) {
+                    if(attempts<2){CloseSource(token,true);attempts++;deadline=now+750;log("Loot close retry: owned corpse window is still open; attempt "+(attempts+1)+"/3.");return "pending";}
+                    return Defer("corpse window did not close after three attempts; check that its close button is visible",null,token);
+                }
                 return "pending";
             }
             if(phase==LootPhase.AwaitingOpen) {
-                if(source==null) {if(now>=deadline) return Defer("corpse container did not open in the assigned window "+config.CorpseContainerId+"; no unique newly opened window matched item "+corpseId,null,token);return "pending";}
+                if(source==null) {
+                    if(now>=deadline) {
+                        bool possibleWindow=false;
+                        foreach(var candidate in all)if(candidate.Id!=config.DestinationContainerId&&(candidate.ItemId==corpseId||!windowsBeforeOpen.Contains(candidate.Id)))possibleWindow=true;
+                        if(config.AutomaticSlots&&openingRetries==0&&!possibleWindow&&now-started<4000&&worldValid()) {
+                            openingRetries++;
+                            if(open()){deadline=now+1000;log("Loot opening retry: no corpse window appeared; fresh corpse and player checks passed. One final right-click sent.");return "pending";}
+                        }
+                        return Defer("corpse container did not open in the assigned window "+config.CorpseContainerId+"; no unique newly opened window matched item "+corpseId,null,token);
+                    }
+                    return "pending";
+                }
                 if(source.ItemId!=corpseId) return Defer("opened container does not match the corpse",null,token);
                 Adopt(source);frame=new ContainerFrame {Type=source.ItemId,Name=source.Name};phase=LootPhase.SelectingItem;
                 if((new ContainerUiWindow {Container=source}).CorpseCandidate) {
@@ -467,7 +509,7 @@ namespace LuaActions
                 // Keep rejected close retries on this opening-only path too.
                 // No selected items, food, or child bags may use this attempt.
                 if(!Owns(source))return Defer("basic corpse window closed or changed; selected items remain pending",null,token);
-                CloseSource(token);phase=LootPhase.AwaitingClose;deadline=now+1500;return "pending";
+                CloseSource(token);phase=LootPhase.AwaitingClose;attempts=0;deadline=now+1500;return "pending";
             }
             if(phase==LootPhase.AwaitingChild || phase==LootPhase.AwaitingParent) {
                 if(!worldValid()){AdoptReturnedParent(source);return Defer("player/corpse position changed during container navigation",Owns(source) ? source : null,token);}
@@ -582,7 +624,7 @@ namespace LuaActions
                     if(navigation!=null)navigation.ReturnToParent(token);else sink.Click(config.ParentX,config.ParentY,"left",token);
                     phase=LootPhase.AwaitingParent;deadline=now+1500;return "pending";
                 }
-                CloseSource(token);phase=LootPhase.AwaitingClose;deadline=now+1500;return "pending";
+                CloseSource(token);phase=LootPhase.AwaitingClose;attempts=0;deadline=now+1500;return "pending";
             }
             if(dest.Items.Length>=dest.Capacity) return Defer("destination bag full",source,token);
             Point from,to;

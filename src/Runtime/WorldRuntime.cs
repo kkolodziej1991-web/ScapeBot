@@ -165,6 +165,7 @@ namespace LuaActions
                 SettleCorpseInput(token);
                 var stepper = worldStepper ?? (worldStepper=new PositionStepper(client,sink,delegate {return worldClock.ElapsedMilliseconds;},delegate(int ms,CancellationToken ct){ActionWaitScope.Wait(ms,ct,"movement acknowledgement / walking settlement");}));
                 stepper.HealthCheck=null;stepper.RecoveryPending=null;
+                if(ResponsePacing!=null&&ResponsePacing.Enabled){stepper.ResponseObserved=delegate(long elapsed,bool success){ResponsePacing.Record("Movement",elapsed,success);};stepper.PollInterval=delegate{return ResponsePacing.MovementPollMs;};}
                 if(healing!=null || manaPotion!=null)stepper.HealthCheck=CheckVitals;
                 if (healing != null) {
                     stepper.RecoveryPending=delegate(PlayerSnapshot p) { return healing.WaitingForRecovery(p,Number(args,3,1,100)); };
@@ -282,7 +283,7 @@ namespace LuaActions
                     delegate(PlayerSnapshot player) {
                         CheckVitals(player,token);
                         return player.Health*100/player.MaxHealth>=recoveryThreshold && (healing==null || !healing.BlocksMovement && !healing.BlocksSpells);
-                    });
+                    },ResponsePacing==null||!ResponsePacing.Enabled?null:(Action<long,bool>)delegate(long elapsed,bool success){ResponsePacing.Record("Target",elapsed,success);});
                 if(selected!=0){log("Fast target confirmed: "+selected+"; keyboard acquisition in "+(worldClock.ElapsedMilliseconds-acquisitionStarted)+" ms.");return DynValue.NewNumber(selected);}
                 return WorldAction("selectTarget",args,script,token);
             }
@@ -338,7 +339,7 @@ namespace LuaActions
                 try {if(selectiveLoot!=null)complete=selectiveLoot.Cancel(worldClock.ElapsedMilliseconds,token);}
                 catch(PlayerSafetyException){throw;}
                 catch(InvalidOperationException e){sink.Check();log("Loot cleanup pending: "+e.Message+"; the owned transaction remains active for a safe retry.");complete=false;}
-                if(complete)selectiveLoot=null;return DynValue.NewBoolean(complete);
+                return DynValue.NewBoolean(complete);
             }
             if (action == "tile") return DynValue.NewTable(TileTable(script, map.Tile(Number(args, 2, 0, 65534), Number(args, 3, 0, 65534), Number(args, 4, 0, 15))));
             if (action == "moveCorpse") return MoveCorpse(args,data,map,token);
@@ -365,6 +366,7 @@ namespace LuaActions
                         } catch(Exception e) {log("Loot-Food deaktiviert: "+e.Message);corpseFood.Clear();}
                     }
                     selectiveLoot=new SelectiveLootSession(lootOptions,client as IContainerData,lootSink,log,corpseFood,corpseFoodInterval);
+                    if(ResponsePacing!=null&&ResponsePacing.Enabled)selectiveLoot.ResponseObserved=ResponsePacing.Record;
                 }
                 var c=corpseArg; if(c==null) throw new ArgumentException("Corpse required");
                 int x=Field(c,"x",0,65534),y=Field(c,"y",0,65534),z=Field(c,"z",0,15),id=Field(c,"id",1,65535);
@@ -389,6 +391,9 @@ namespace LuaActions
                 };
                 try {
                     string corpseKey=x+":"+y+":"+z+":"+id+":"+instance.String;
+                    var nativeKey=c.Get("lootNativeKey");
+                    if(nativeKey.Type==DataType.String && nativeKey.String==selectiveLoot.ActiveKey &&
+                        nativeKey.String.StartsWith(x+":"+y+":"+z+":"+id+":",StringComparison.Ordinal))corpseKey=nativeKey.String;
                     var result=selectiveLoot.Tick(corpseKey,id,worldClock.ElapsedMilliseconds,delegate {return WorldAction("lootOpen",args,script,token).Boolean;},valid,token,c.Get("targetName").Type==DataType.String ? c.Get("targetName").String : null);
                     if(selectiveLoot.BasicLootKey==corpseKey)Set(c,"basicLootSent",true);
                     if(!String.IsNullOrWhiteSpace(selectiveLoot.RelevantItems))Set(c,"lootAlertItems",selectiveLoot.RelevantItems);
@@ -448,7 +453,7 @@ namespace LuaActions
                     // Reserve the same 100 ms before another ground gesture or
                     // movement, but let the planner, spells and healing run now.
                     // This deadline is not a loot acknowledgement.
-                    if(!skin)corpseInputReadyAt=worldClock.ElapsedMilliseconds+VirtualLootTiming.CorpseGap(ExperimentalLootSpeed);
+                    if(!skin)corpseInputReadyAt=worldClock.ElapsedMilliseconds+VirtualLootTiming.CorpseGap(CurrentLootSpeed);
                     log((action=="lootStack" ? "Stack top-item right-click (result unverified)" : skin ? "Skin input" : "Loot right-click") + " sent: " + x + "," + y + "," + z + " (item " + id + ")."+(onPass ? " [on pass]" : ""));
                     return DynValue.True;
                 }
@@ -473,7 +478,7 @@ namespace LuaActions
             Set(state,"selectedLootReady",lootReadiness.Ready);Set(state,"selectedLootBlockedReason",lootReadiness.Reason??"");
             Set(state,"lootAgeMs",selectiveLoot==null ? 0 : selectiveLoot.Age(worldClock.ElapsedMilliseconds));
             Set(state,"corpseInputReadyInMs",Math.Max(0,corpseInputReadyAt-worldClock.ElapsedMilliseconds));
-            Set(state,"lootPollMs",VirtualLootTiming.Poll(ExperimentalLootSpeed));
+            Set(state,"lootPollMs",VirtualLootTiming.Poll(CurrentLootSpeed));
             Set(state,"preciseTargeting",PreciseTargeting);
             Set(state,"healingEnabled",healing!=null);
             if (kiteDistance!=null) Set(state,"kiteDistance",Math.Max(2,Math.Min(6,kiteDistance())));

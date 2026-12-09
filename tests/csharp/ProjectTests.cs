@@ -36,6 +36,7 @@ namespace LuaActions {
             using(var form=new MainForm(root,false)) {
                 try {
                     if(form.backgroundInput.Checked)throw new Exception("Unfocused input must be opt-in for existing profiles.");
+                    if(form.insightsPanel.AutomaticTiming||form.insightsPanel.AnalyzeRoute)throw new Exception("Timing and route insights must be opt-in for existing profiles.");
                     form.backgroundInput.Checked=true;form.UpdateButtons();
                     if(!form.virtualClicks.Checked||!form.nativeData.Checked||form.virtualClicks.Enabled||form.nativeData.Enabled)throw new Exception("Unfocused hunts require window mouse input and native client data.");
                     form.backgroundInput.Checked=false;

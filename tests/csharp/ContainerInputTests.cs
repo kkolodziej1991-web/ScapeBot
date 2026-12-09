@@ -9,7 +9,7 @@ namespace LuaActions {
             public LootOptions Config=new LootOptions {Enabled=true,ItemIds="42",CorpseContainerId=3,DestinationContainerId=5,DestinationBagType=2854,Width=800,Height=600,CloseX=530,CloseY=70,ParentX=490,ParentY=70,CorpseGrid=new LootGrid {X=410,Y=110,Rows=2},BagGrid=new LootGrid {X=610,Y=110,Rows=2}};
             public ContainerUiSnapshot Ui=new ContainerUiSnapshot {ClientBounds=new Rectangle(0,0,800,600)};
             public int Downs,Ups,Cancels,Clicks;public Action OnDestination;public bool Closed;public Point LastClick;
-            public bool SimulateTransfer;public Point LastFrom,LastTo;public Action<Point,string> OnClick;
+            public bool SimulateTransfer,PrependTransfers,RefreshTransferViews;public Point LastFrom,LastTo;public Action<Point,string> OnClick;
             public Action BeforeClickPress;public int ClickPresses,UiReads;
             public Action AfterClickPress;
             public int WalkCancels;
@@ -48,8 +48,9 @@ namespace LuaActions {
                 if(sent && SimulateTransfer) {
                     var source=new System.Collections.Generic.List<ContainerItem>(Ui.Windows[0].Container.Items);
                     var destination=new System.Collections.Generic.List<ContainerItem>(Ui.Windows[1].Container.Items);
-                    foreach(var slot in Ui.Windows[0].Slots)if(slot.Bounds.Contains(from)){destination.Add(source[slot.Slot]);source.RemoveAt(slot.Slot);break;}
+                    foreach(var slot in Ui.Windows[0].Slots)if(slot.Bounds.Contains(from)){destination.Insert(PrependTransfers?0:destination.Count,source[slot.Slot]);source.RemoveAt(slot.Slot);break;}
                     Items(Ui.Windows[0],source.ToArray());Items(Ui.Windows[1],destination.ToArray());
+                    if(RefreshTransferViews){Ui.Windows[0].Container.Instance+="-updated";Ui.Windows[1].Container.Instance+="-updated";}
                 }
                 return sent;
             }
@@ -74,8 +75,8 @@ namespace LuaActions {
                     f.Closed=false;
                     Check(!session.Cancel(100,CancellationToken.None)&&f.Closed&&session.Cancel(200,CancellationToken.None),"late corpse is rebound and closed after cancellation while the quiver stays open");
                 } else {
-                    session.Tick("body",18190,100,delegate{throw new Exception("Repeated corpse click");},delegate{return true;},CancellationToken.None);
-                    session.Tick("body",18190,scenario=="transfer"?200:2100,delegate{throw new Exception("Repeated corpse click");},delegate{return true;},CancellationToken.None);
+                    session.Tick("body",18190,100,delegate{if(scenario!="missing")throw new Exception("Repeated corpse click");opens++;return true;},delegate{return true;},CancellationToken.None);
+                    session.Tick("body",18190,scenario=="transfer"?200:2100,delegate{if(scenario!="missing")throw new Exception("Repeated corpse click");opens++;return true;},delegate{return true;},CancellationToken.None);
                     if(scenario=="transfer") {
                         Check(session.Tick("body",18190,300,delegate{throw new Exception("Repeated corpse click");},delegate{return true;},CancellationToken.None)=="complete"&&session.VerifiedTransfers==1&&log.Exists(x=>x.Contains("6 -> 3")),"occupied quiver assignment rebinds to the new corpse and verifies the transfer");
                     } else Check(f.Downs==0&&f.ClickPresses==0,"missing or ambiguous new corpses never transfer or close any window: "+scenario);

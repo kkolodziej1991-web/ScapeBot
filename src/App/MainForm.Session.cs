@@ -12,6 +12,7 @@ namespace LuaActions { public sealed partial class MainForm {
             public bool NativeData;
             public bool VirtualMouse;
             public bool BackgroundInput;
+            public bool AutomaticTiming,AnalyzeRoute;
             public bool PerformanceGraph;
             public int RecorderMode;
             public int CompactLayoutVersion;
@@ -34,6 +35,7 @@ namespace LuaActions { public sealed partial class MainForm {
                 if (saved==null || saved.Script==null || saved.Script.Length>262144) throw new InvalidDataException("Gespeicherte Sitzung ungueltig.");
                 currentFile=saved.File; editor.Text=EditorText(saved.Script); nativeData.Checked=saved.NativeData;virtualClicks.Checked=saved.VirtualMouse;
                 backgroundInput.Checked=saved.BackgroundInput;
+                insightsPanel.AutomaticTiming=saved.AutomaticTiming;insightsPanel.AnalyzeRoute=saved.AnalyzeRoute;
                 virtualLootSpeed.SelectedIndex=saved.VirtualLootSpeed>=0&&saved.VirtualLootSpeed<=2?saved.VirtualLootSpeed:0;
                 profilerPanel.MeasurementEnabled=saved.PerformanceGraph;
                 SetRecorderMode(saved.RecorderMode);
@@ -62,9 +64,9 @@ namespace LuaActions { public sealed partial class MainForm {
                 Rectangle bounds=WindowState==FormWindowState.Normal ? Bounds : RestoreBounds;
                 var game=games.SelectedItem as GameChoice;
                 var saved=new SavedSession { Script=editor.Text, File=currentFile, Character=game==null ? null : game.Title,
-                    NativeData=nativeData.Checked, Tab=tabs.SelectedIndex, TabKey=CurrentTabKey(), ToolTab=toolTabs==null ? 0 : toolTabs.SelectedIndex, ToolTabKey=toolTabs==null ? "gameplay" : toolTabs.SelectedIndex==0 ? "gameplay" : toolTabs.SelectedIndex==1 ? "lua" : "alerts", Direction=routePanel.StairDirection, Floor=routePanel.StairFloor,
+                    NativeData=nativeData.Checked, Tab=tabs.SelectedIndex, TabKey=CurrentTabKey(), ToolTab=toolTabs==null ? 0 : toolTabs.SelectedIndex, ToolTabKey=toolTabs==null ? "gameplay" : toolTabs.SelectedIndex==0 ? "gameplay" : toolTabs.SelectedIndex==1 ? "lua" : toolTabs.SelectedIndex==3 ? "packing" : "alerts", Direction=routePanel.StairDirection, Floor=routePanel.StairFloor,
                     Insertion=routePanel.InsertionMode, Row=routePanel.SelectedRow, X=bounds.X,Y=bounds.Y,Width=bounds.Width,Height=bounds.Height,Maximized=WindowState==FormWindowState.Maximized };
-                saved.CompactLayoutVersion=2;saved.VirtualMouse=virtualClicks.Checked;saved.BackgroundInput=backgroundInput.Checked;saved.VirtualLootSpeed=virtualLootSpeed.SelectedIndex;saved.PerformanceGraph=profilerPanel.MeasurementEnabled;saved.RecorderMode=recorderMode;saved.OverlayEnabled=overlayEnabled.Checked; saved.OverlayX=overlay==null ? 12 : overlay.Offset.X; saved.OverlayY=overlay==null ? 12 : overlay.Offset.Y;
+                saved.CompactLayoutVersion=2;saved.VirtualMouse=virtualClicks.Checked;saved.BackgroundInput=backgroundInput.Checked;saved.AutomaticTiming=insightsPanel.AutomaticTiming;saved.AnalyzeRoute=insightsPanel.AnalyzeRoute;saved.VirtualLootSpeed=virtualLootSpeed.SelectedIndex;saved.PerformanceGraph=profilerPanel.MeasurementEnabled;saved.RecorderMode=recorderMode;saved.OverlayEnabled=overlayEnabled.Checked; saved.OverlayX=overlay==null ? 12 : overlay.Offset.X; saved.OverlayY=overlay==null ? 12 : overlay.Offset.Y;
                 string json=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(saved);
                 if (json==lastSessionJson) return;
                 string path=Path.Combine(root,"last-session.json"), temp=path+"."+Process.GetCurrentProcess().Id+".tmp";
@@ -92,6 +94,7 @@ namespace LuaActions { public sealed partial class MainForm {
                 if(first.profilerPanel.MeasurementEnabled)throw new Exception("New sessions must default profiling off.");first.profilerPanel.MeasurementEnabled=true;
                 first.editor.Text=draft; first.nativeData.Checked=false;first.virtualClicks.Checked=true;first.virtualLootSpeed.SelectedIndex=2;first.SetRecorderMode(1); first.tabs.SelectedIndex=2;
                 first.routePanel.StairDirection=3; first.routePanel.InsertionMode=2;
+                first.insightsPanel.AutomaticTiming=first.insightsPanel.AnalyzeRoute=true;
                 first.SaveSession(false);
                 first.editor.Text=draft+" 42"; first.nextSessionSave=DateTime.MinValue; first.SaveSession(false);
                 using(first.runtimeProfiler.Begin("Wait","fixture saved wait"))Thread.SpinWait(100);
@@ -118,6 +121,7 @@ namespace LuaActions { public sealed partial class MainForm {
                 }
             }
             using (var restored=new MainForm(testRoot)) {
+                if(!restored.insightsPanel.AutomaticTiming||!restored.insightsPanel.AnalyzeRoute)throw new Exception("Session restart did not restore the optional timing and route-analysis settings.");
                 if (restored.editor.Text!=draft+" 42" || restored.nativeData.Checked || !restored.virtualClicks.Checked || restored.virtualLootSpeed.SelectedIndex!=2 || restored.recorderMode!=1 || !restored.profilerPanel.MeasurementEnabled || restored.tabs.SelectedIndex!=2 || restored.routePanel.StairDirection!=3 || restored.routePanel.InsertionMode!=2 || restored.worker!=null)
                     throw new Exception("Session restart did not restore draft/settings in idle state.");
                 var capture=restored.profilerPanel.DisplayedSnapshot;bool named=false;

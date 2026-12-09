@@ -12,6 +12,7 @@ namespace LuaActions {
     internal interface IContainerTransactionSink { void Bind(ContainerSnapshot source,ContainerSnapshot destination); }
     internal interface IContainerSourceRebindSink { void RebindSource(int previousId,ContainerSnapshot source); }
     internal interface IContainerParentNavigation { void ReturnToParent(CancellationToken token); }
+    internal interface IContainerCleanupSink {void CloseOwnedSource(CancellationToken token);}
     internal interface IContainerSlotInput {
         void OpenChild(int slot,CancellationToken token);
         void UseItem(int slot,int itemId,string instance,Func<bool> validate,CancellationToken token);
@@ -32,12 +33,14 @@ namespace LuaActions {
             this.emptyBackpackDrop=emptyBackpackDrop;
             this.groundInsert=groundInsert;
         }
-        internal static ContainerUiWindow Window(ContainerUiSnapshot snapshot,ContainerSnapshot expected) {
+        internal static ContainerUiWindow Window(ContainerUiSnapshot snapshot,ContainerSnapshot expected,bool contentsMayChange=false) {
             if(expected==null)throw new InvalidOperationException("Loot-Test: Container fehlt.");
             foreach(var w in snapshot.Windows)if(w.Container.Id==expected.Id) {
                 if(!w.IdentityMatched)
                     throw new InvalidOperationException("Loot: Window "+expected.Id+" ("+expected.Name+") is assigned but not visible or clickable: "+w.Status+". Expand it in the client or switch to the active sidebar.");
-                if(!ContainerUiMatcher.SameContainers(new[]{expected},new[]{w.Container}))
+                var current=w.Container;
+                bool sameRoot=!String.IsNullOrEmpty(expected.Instance)&&!String.IsNullOrEmpty(expected.ItemInstance)&&expected.Instance==current.Instance&&expected.ItemInstance==current.ItemInstance&&expected.ItemId==current.ItemId&&expected.Name==current.Name&&expected.FirstIndex==current.FirstIndex&&expected.HasPages==current.HasPages&&expected.Capacity==current.Capacity;
+                if(contentsMayChange ? !sameRoot : !ContainerUiMatcher.SameContainers(new[]{expected},new[]{current}))
                     throw new InvalidOperationException("Loot: Window "+expected.Id+" ("+expected.Name+") or its contents changed between reads.");
                 return w;
             }
@@ -80,7 +83,7 @@ namespace LuaActions {
     }
     // Short-lived guard for the selective looter; movement and healing keep
     // using the original sink and do not perform UI-tree scans.
-    internal sealed class ContainerLootSink : IWindowActionSink,IItemDragSink,ILootClickSink,IContainerTransactionSink,IContainerParentNavigation,IContainerSlotInput,IContainerSourceRebindSink {
+    internal sealed class ContainerLootSink : IWindowActionSink,IItemDragSink,ILootClickSink,IContainerTransactionSink,IContainerParentNavigation,IContainerSlotInput,IContainerSourceRebindSink,IContainerCleanupSink {
         readonly IWindowActionSink inner;readonly Func<ContainerUiSnapshot> read;readonly LootOptions config;
         ContainerSnapshot source,destination;
         public void RebindSource(int previousId,ContainerSnapshot opened) {
@@ -111,16 +114,22 @@ namespace LuaActions {
                 if(checkedResolve()!=point)throw new InputTargetChangedException("Loot: Klickziel hat sich vor dem Klick verschoben; neu einlesen.",null);
             },token);
         }
-        ContainerUiWindow ReadSourceWindow(bool requireDestination=true) {
+        ContainerUiWindow ReadSourceWindow(bool requireDestination=true,bool contentsMayChange=false) {
             if(source==null || source.Id!=config.CorpseContainerId || requireDestination && (destination==null || destination.Id!=config.DestinationContainerId || source.Id==destination.Id || destination.ItemId!=config.DestinationBagType))
                 throw new InvalidOperationException("Loot: corpse and destination windows do not match their assignments.");
             var snapshot=read();
             if(snapshot.ClientBounds.Size!=new Size(config.Width,config.Height))throw new InvalidOperationException("Loot: game window size changed.");
-            if(requireDestination)ContainerDragCheck.Window(snapshot,destination);return ContainerDragCheck.Window(snapshot,source);
+            if(requireDestination)ContainerDragCheck.Window(snapshot,destination);return ContainerDragCheck.Window(snapshot,source,contentsMayChange);
         }
         public void CloseSource(CancellationToken token) {
+            CloseSourceChecked(token,false);
+        }
+        public void CloseOwnedSource(CancellationToken token) {
+            CloseSourceChecked(token,true);
+        }
+        void CloseSourceChecked(CancellationToken token,bool cleanup) {
             ClickChecked(delegate {
-                var w=ReadSourceWindow(false);
+                var w=ReadSourceWindow(false,cleanup);
                 if(!w.CloseUnobstructed || w.CloseBounds.Width<=0 || w.CloseBounds.Height<=0 || !w.Bounds.Contains(w.CloseBounds))throw new InvalidOperationException("Loot: corpse close button is covered or unassigned.");
                 return ContainerDragCheck.Centre(w.CloseBounds);
             },VerifiedClickKind.ContainerClose,token);

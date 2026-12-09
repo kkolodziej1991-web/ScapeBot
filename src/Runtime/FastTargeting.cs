@@ -11,15 +11,19 @@ namespace LuaActions {
         int attempts;
         long sentAt,retryAt;
         bool reported;
+        internal Action<long,bool> ResponseObserved;
+        internal Func<int> InitialWait;
         public bool Active {get {return id!=0;}}
         public bool Wait(uint wanted,string wantedName,int z,WorldSnapshot world,long now,Action<string> log) {
             if(!Active)return false;
+            if(world.TargetId==id&&ResponseObserved!=null)ResponseObserved(now-sentAt,true);
             if(id!=wanted||name!=wantedName||world.TargetId==id||TargetSelection.Current(world,id,name,z)==null) {
                 id=0;attempts=0;return false;
             }
             if(now<retryAt)return true;
             if(!reported) {
                 reported=true;
+                if(ResponseObserved!=null)ResponseObserved(now-sentAt,false);
                 log("Target selection not confirmed: "+name+" ("+id+") after "+(now-sentAt)+" ms; observed selected ID "+world.TargetId+". Retrying with a bounded delay; check this client's F6 calibration and attack controls if this persists.");
             }
             return false;
@@ -27,7 +31,8 @@ namespace LuaActions {
         public void Sent(uint wanted,string wantedName,long now) {
             attempts=id==wanted&&name==wantedName?Math.Min(3,attempts+1):1;
             id=wanted;name=wantedName;sentAt=now;reported=false;
-            retryAt=now+(attempts==1?250:attempts==2?500:1000);
+            int initial=InitialWait==null?250:Math.Max(150,Math.Min(1000,InitialWait()));
+            retryAt=now+Math.Max(initial,attempts==1?initial:attempts==2?500:1000);
         }
     }
     internal static class FastTargeting {
@@ -53,7 +58,7 @@ namespace LuaActions {
             foreach(var c in w.Creatures)if(c.Kind=="monster"&&!c.Removed&&c.HealthPercent>0&&c.Z==w.Player.Z&&Distance(w,c)==Nearest(w)&&!Eligible(w,c,map,range,allowed))return false;
             return true;
         }
-        public static uint Try(IWorldData data,IMapData map,IActionSink sink,uint wanted,string name,int range,HashSet<uint> allowed,Func<long> now,Action<int,CancellationToken> wait,CancellationToken token,Func<PlayerSnapshot,bool> playerReady=null) {
+        public static uint Try(IWorldData data,IMapData map,IActionSink sink,uint wanted,string name,int range,HashSet<uint> allowed,Func<long> now,Action<int,CancellationToken> wait,CancellationToken token,Func<PlayerSnapshot,bool> playerReady=null,Action<long,bool> responseObserved=null) {
             sink.Check();token.ThrowIfCancellationRequested();var w=data.World();
             if(playerReady!=null&&!playerReady(w.Player))return 0;
             if(!CanAcquire(w,map,wanted,name,range,allowed))return 0;
@@ -70,8 +75,8 @@ namespace LuaActions {
             }
             // Restore the original key holds. A 3 ms down/up pair can finish
             // before a client frame processes the binding's pressed-key state.
-            sink.Key("SPACE",15,token);long deadline=now()+100;
-            while(true){token.ThrowIfCancellationRequested();sink.Check();w=data.World();if(playerReady!=null&&!playerReady(w.Player))return 0;selected=Selected(w,map,range,allowed);if(selected!=0)return selected;
+            long sentAt=now();sink.Key("SPACE",15,token);long deadline=now()+100;
+            while(true){token.ThrowIfCancellationRequested();sink.Check();w=data.World();if(playerReady!=null&&!playerReady(w.Player))return 0;selected=Selected(w,map,range,allowed);if(selected!=0){if(responseObserved!=null)responseObserved(now()-sentAt,true);return selected;}
                 if(w.TargetId!=0){sink.Key("COMMA",10,token);return 0;}
                 if(now()>=deadline)return 0;wait(1,token);
             }

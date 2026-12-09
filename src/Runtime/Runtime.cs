@@ -51,6 +51,9 @@ namespace LuaActions
         static string WaitReason(Table args){var reason=args.Get(3);return reason.Type==DataType.String?reason.String:"script wait";}
         public LootSortSettings SortOptions;
         public VirtualLootSpeed ExperimentalLootSpeed;
+        public ClientResponsePacing ResponsePacing;
+        public RouteInsights RouteAnalysis;
+        VirtualLootSpeed CurrentLootSpeed {get{return ResponsePacing!=null&&ResponsePacing.Enabled?ResponsePacing.LootSpeed:ExperimentalLootSpeed;}}
         public bool PreciseTargeting;
         LootSortSession lootSorter;
         SelectiveLootSession selectiveLoot;
@@ -205,6 +208,8 @@ print = bot.log
             selectiveLoot=null;
             selectedLootReadiness=null;
             plannedPosition = null;
+            if(ResponsePacing!=null&&ResponsePacing.Enabled){pendingTargetSelection.ResponseObserved=delegate(long elapsed,bool success){ResponsePacing.Record("Target",elapsed,success);};pendingTargetSelection.InitialWait=delegate{return ResponsePacing.TargetRetryMs;};}
+            else {pendingTargetSelection.ResponseObserved=null;pendingTargetSelection.InitialWait=null;}
             worldStepper=null;
             corpseInputReadyAt=0;
             lastCombatObservation=null;
@@ -390,7 +395,7 @@ end",null,"runtime profiling hooks");
                     case "debugMap":
                         if(debugMap!=null && worldClock.ElapsedMilliseconds>=nextDebugAt) {
                             nextDebugAt=worldClock.ElapsedMilliseconds+250;
-                            try { debugMap(DebugMapFrame.Read(args,DebugDetailsRequested==null||DebugDetailsRequested())); }
+                            try {var frame=DebugMapFrame.Read(args,DebugDetailsRequested==null||DebugDetailsRequested());if(RouteAnalysis!=null)RouteAnalysis.Observe(frame,worldClock.ElapsedMilliseconds);debugMap(frame);}
                             catch(Exception e) { if(!debugFailureLogged) { log("Debug map unavailable: "+e.Message); debugFailureLogged=true; } }
                         }
                         reply=DynValue.Nil; break;

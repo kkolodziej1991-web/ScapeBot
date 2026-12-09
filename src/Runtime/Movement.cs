@@ -14,6 +14,9 @@ namespace LuaActions
         internal Action<PlayerSnapshot, CancellationToken> HealthCheck;
         internal Func<PlayerSnapshot, bool> CanStep;
         internal Func<PlayerSnapshot, bool> RecoveryPending;
+        internal Action<long,bool> ResponseObserved;
+        internal Func<int> PollInterval;
+        int PollMs {get{return PollInterval==null?5:Math.Max(2,Math.Min(10,PollInterval()));}}
         long? settlingSince;
         // Only populated after a key was sent and the client remained still
         // for the full acknowledgement window. Pre-input guards are not obstacles.
@@ -80,7 +83,7 @@ namespace LuaActions
                 // are considered while this animation finishes. No extra key
                 // or no-progress evidence is produced by this cooperative yield.
                 if(walkingBudgetMs>0 && now()-started>=walkingBudgetMs)return false;
-                wait(5, token); before = Read(minHealth, token);
+                wait(PollMs, token); before = Read(minHealth, token);
                 if (before.X != origin.X || before.Y != origin.Y || before.Z != origin.Z) {settlingSince=null;return false;}
             }
             settlingSince=null;
@@ -99,7 +102,7 @@ namespace LuaActions
                 bool moved = p.X != before.X || p.Y != before.Y || p.Z != before.Z;
                 // Plan during the animation; the next call still waits for
                 // settlement before sending its one movement key.
-                if (moved && (planWhileWalking || !p.Walking)) return true;
+                if (moved && (planWhileWalking || !p.Walking)){if(ResponseObserved!=null)ResponseObserved(now()-started,true);return true;}
                 if (now() - started >= 2000)
                 {
                     // The input was sent but the map did not acknowledge a
@@ -108,11 +111,12 @@ namespace LuaActions
                     // path, while keeping the hunt alive.
                     MovementTimedOut=true;
                     NoProgressFrom=before;
+                    if(ResponseObserved!=null)ResponseObserved(now()-started,false);
                     settlingSince=null;
                     return false;
                 }
-                if (!moved && !p.Walking && now() - started >= 400) {NoProgressFrom=before;return false;}
-                wait(5, token);
+                if (!moved && !p.Walking && now() - started >= 400) {NoProgressFrom=before;if(ResponseObserved!=null)ResponseObserved(now()-started,false);return false;}
+                wait(PollMs, token);
             }
         }
     }
