@@ -150,11 +150,20 @@ namespace LuaActions
             foreach(char c in value)if(c=='\'' || c=='\\' || c=='\r' || c=='\n' || Char.IsControl(c))return false;
             return true;
         }
-        static bool Usable(ContainerUiWindow w,RuneHealingSettings r) {
-            if(w==null || w.Container==null || w.CorpseCandidate || !w.IdentityMatched || w.Container.ItemId!=r.RuneContainerType || !Name(w.Container.Name,r.RuneContainerName) || w.Container.FirstIndex!=0)return false;
-            foreach(var s in w.Slots)if(s.Slot==r.RuneSlot)
-                return s.ItemId==r.RuneItemId && s.IdentityMatched && s.Visible && s.Unobstructed && s.Bounds.Width>=12 && s.Bounds.Height>=12;
-            return false;
+        static ContainerUiSlot FindRuneSlot(ContainerUiWindow window,RuneHealingSettings rune) {
+            if(window==null || window.Container==null || window.CorpseCandidate || !window.IdentityMatched || window.Container.ItemId!=rune.RuneContainerType || !Name(window.Container.Name,rune.RuneContainerName) || window.Container.FirstIndex!=0)return null;
+            ContainerUiSlot replacement=null;
+            foreach(var slot in window.Slots) {
+                if(slot.ItemId!=rune.RuneItemId || !slot.IdentityMatched || !slot.Visible || !slot.Unobstructed || slot.Bounds.Width<12 || slot.Bounds.Height<12)continue;
+                if(slot.Slot==rune.RuneSlot)return slot;
+                if(replacement==null || slot.Slot<replacement.Slot)replacement=slot;
+            }
+            return replacement;
+        }
+        static bool Usable(ContainerUiWindow window,RuneHealingSettings rune){return FindRuneSlot(window,rune)!=null;}
+        Point AdoptRuneSlot(ContainerUiWindow window){
+            var slot=FindRuneSlot(window,this);var point=Centre(slot.Bounds);
+            RuneContainerId=window.Container.Id;RuneSlot=slot.Slot;RuneX=point.X;RuneY=point.Y;return point;
         }
         internal static RuneHealingSettings Capture(ContainerUiSnapshot snapshot,UiWidgetSnapshot ground,Point cursor) {
             if(snapshot==null)throw new InvalidOperationException("Containerdaten sind nicht verfuegbar.");
@@ -175,15 +184,11 @@ namespace LuaActions
             var snapshot=source.ContainerUi();
             if(snapshot.ClientBounds.Size!=new Size(Width,Height))throw new InvalidOperationException("Fenstergroesse geaendert: Rune mit F10 neu aufnehmen.");
             ContainerUiWindow hinted=null;foreach(var w in snapshot.Windows)if(w.Container!=null && w.Container.Id==RuneContainerId && Usable(w,this))hinted=w;
-            if(hinted!=null) {
-                foreach(var s in hinted.Slots)if(s.Slot==RuneSlot){var point=Centre(s.Bounds);RuneX=point.X;RuneY=point.Y;return point;}
-            }
+            if(hinted!=null)return AdoptRuneSlot(hinted);
             var matches=new List<ContainerUiWindow>();
             foreach(var w in snapshot.Windows)if(Usable(w,this))matches.Add(w);
-            if(matches.Count!=1)throw new InvalidOperationException(matches.Count==0 ? "Heilrune ist im gespeicherten offenen Rucksack/Platz nicht sichtbar." : "Heilrunen-Rucksack ist mehrfach offen und deshalb nicht eindeutig.");
-            RuneContainerId=matches[0].Container.Id;
-            foreach(var s in matches[0].Slots)if(s.Slot==RuneSlot){var point=Centre(s.Bounds);RuneX=point.X;RuneY=point.Y;return point;}
-            throw new InvalidOperationException("Heilrunenplatz fehlt.");
+            if(matches.Count!=1)throw new InvalidOperationException(matches.Count==0 ? "Keine eindeutig zugeordnete, sichtbare und unverdeckte Rune des gespeicherten Typs im offenen Runenrucksack gefunden." : "Heilrunen-Rucksack ist mehrfach offen und deshalb nicht eindeutig.");
+            return AdoptRuneSlot(matches[0]);
         }
         Point ResolveSelf(IClientData client) {
             if(!AutoSelf)return new Point(SelfX,SelfY);
@@ -293,7 +298,9 @@ namespace LuaActions
             return p.Health>0 && p.MaxHealth>0 && percent<stopThreshold;
         }
         public void Check(CancellationToken token) { Check(null, token); }
-        public void Check(PlayerSnapshot snapshot, CancellationToken token)
+        internal int Uses {get;private set;}
+        public void Check(PlayerSnapshot snapshot,CancellationToken token){Check(snapshot,token,true);}
+        public void Check(PlayerSnapshot snapshot, CancellationToken token,bool allowUse)
         {
             token.ThrowIfCancellationRequested(); sink.Check();
             long time=now();
@@ -303,7 +310,7 @@ namespace LuaActions
             low=p.Health*100/p.MaxHealth<threshold;
             if (manaAbove>=0 && (Double.IsNaN(p.Mana) || Double.IsInfinity(p.Mana) || p.Mana<0)) throw new InvalidOperationException("Invalid mana data; healing stopped.");
             useRune=rune!=null && (manaAbove<0 || p.Mana<=manaAbove);
-            if (!low || time<nextHeal || time<spellCooldownUntil) return;
+            if (!allowUse || !low || time<nextHeal || time<spellCooldownUntil) return;
             if (useRune) {
                 if(p.Walking)return;
                 if(!rune.Use(client,sink,token)) {
@@ -317,7 +324,7 @@ namespace LuaActions
             }
             else sink.Key(key,15,token);
             spellCooldownUntil=now()+1000;
-            nextHeal=now()+cooldown;
+            nextHeal=now()+cooldown;Uses++;
             log("Heilung: " + (!useRune ? "Taste " + key : "Rune rechts, Charakter links geklickt") + " (HP " + Math.Round(p.Health*100/p.MaxHealth,1) + " %).");
         }
     }

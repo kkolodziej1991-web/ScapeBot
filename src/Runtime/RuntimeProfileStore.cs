@@ -34,6 +34,10 @@ namespace LuaActions {
             if(new FileInfo(path).Length>2*1024*1024)throw new InvalidDataException("Runtime profile is too large.");
             var report=new JavaScriptSerializer {MaxJsonLength=2*1024*1024}.Deserialize<RuntimeProfileReport>(File.ReadAllText(path,Encoding.UTF8));
             if(report==null||!HasData(report.Snapshot)||report.Snapshot.Categories.Length>9||report.Snapshot.History==null||report.Snapshot.History.Length>120||report.Snapshot.Details!=null&&report.Snapshot.Details.Length>64)throw new InvalidDataException("Runtime profile has invalid or missing measurements.");
+            foreach(var samples in new[]{report.Snapshot.RecentPlanning,report.Snapshot.SlowPlanning})if(samples!=null){
+                if(samples.Length>32)throw new InvalidDataException("Too many planning samples.");
+                foreach(var sample in samples)if(sample==null||sample.Phases==null||sample.Phases.Length>41)throw new InvalidDataException("Invalid planning phases.");
+            }
             return report;
         }
 

@@ -51,6 +51,29 @@ namespace LuaActions
             Reject(delegate {loaded.ManaPotionKey="F3";loaded.ManaPotionSeconds=.1m;loaded.Validate();},"too short repeat interval is rejected");
             Reject(delegate {loaded.ManaPotionSeconds=1;loaded.ManaPotionBelow=0;loaded.Validate();},"zero mana threshold is rejected");
 
+            var hpSettings=HuntSettings.Read(source);
+            Check(!hpSettings.HealthPotionEnabled&&hpSettings.RecoveryPriority=="heal,health,mana","old profiles leave health potions disabled and prefer spell/rune healing");
+            hpSettings.HealthPotionEnabled=true;hpSettings.HealthPotionKey="F11";hpSettings.HealthPotionBelow=65;hpSettings.HealthPotionSeconds=.75m;hpSettings.RecoveryPriority="health,heal,mana";
+            var hpSaved=hpSettings.Write(source);var hpLoaded=HuntSettings.Read(hpSaved);
+            Check(hpLoaded.HealthPotionEnabled&&hpLoaded.HealthPotionKey=="F11"&&hpLoaded.HealthPotionBelow==65&&hpLoaded.HealthPotionSeconds==.75m&&hpLoaded.RecoveryPriority=="health,heal,mana"&&hpLoaded.Write(hpSaved)==hpSaved,"health potion controls and priority round-trip without changing route settings");
+            Reject(delegate{hpLoaded.RecoveryPriority="mana,health,heal";hpLoaded.Validate();},"mana cannot be prioritized over healing");
+            hpLoaded.RecoveryPriority="heal,health,mana";
+            Reject(delegate{hpLoaded.HealthPotionBelow=101;hpLoaded.Validate();},"invalid health potion percentage is rejected");
+            var hpFixture=new Fixture {Health=60,Mana=0};
+            var hpController=new ManaPotionController(hpFixture,hpFixture,delegate{return hpFixture.Time;},delegate{},"F4",60,1000,null,true);
+            Check(!hpController.Check(hpFixture.Player(),CancellationToken.None),"health potion does not trigger at its exact threshold");
+            hpFixture.Health=59;Check(hpController.Check(hpFixture.Player(),CancellationToken.None)&&hpFixture.Events[0]=="F4","health potion triggers below HP threshold even with zero mana");
+            hpFixture.Time=999;Check(!hpController.Check(hpFixture.Player(),CancellationToken.None),"health potion respects its interval");
+            hpFixture.Time=1000;hpFixture.Health=100;Check(!hpController.Check(hpFixture.Player(),CancellationToken.None),"health recovery prevents another potion");
+            foreach(var order in HuntSettings.RecoveryOrders){
+                var priorityFixture=new Fixture {Health=30};
+                priorityFixture.Runner().Run("World.recoverySetup(true); World.healthPotion(true,'F4',60,1000,'"+order+"'); World.healing(true,'2',50,1000); World.manaPotion(true,'F3',200,1000); World.recoverySetup(false); bot.wait(150);",CancellationToken.None);
+                Check(priorityFixture.Events.Count>=2&&priorityFixture.Events[0]==(order.StartsWith("health")?"F4":"2")&&priorityFixture.Events.Contains("F4")&&priorityFixture.Events.Contains("2"),"configured healing priority is respected and the other method can act during cooldown: "+order);
+                Check(!priorityFixture.Events.Contains("F3"),"mana potion cannot consume the health potion cooldown: "+order);
+            }
+            var potionOnly=new Fixture {Health=30};
+            potionOnly.Runner().Run("World.healthPotion(true,'F4',60,1000); bot.wait(120);",CancellationToken.None);
+            Check(String.Join("|",potionOnly.Events)=="F4","potion-only healing runs without enabling rune or spell healing");
             var f=new Fixture {Mana=200};var c=f.Controller();
             c.Check(null,CancellationToken.None);
             Check(f.Events.Count==0,"does not trigger at the exact threshold");

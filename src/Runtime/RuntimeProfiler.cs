@@ -42,6 +42,10 @@ namespace LuaActions
         public ProfilerHistoryPoint[] History;
         public ProfilerDetailSnapshot[] Details = new ProfilerDetailSnapshot[0];
         public string CurrentCategory = "", CurrentDetail = "";
+        // Complete decisions, not coroutine fragments. Bounded captures from
+        // this measurement session, independent of the five-second ranking.
+        public long PlanningDecisions;
+        public PlanningSample[] RecentPlanning=new PlanningSample[0],SlowPlanning=new PlanningSample[0];
     }
 
     // Optional, bounded elapsed-time instrumentation. This does not measure
@@ -64,6 +68,20 @@ namespace LuaActions
         long epoch, nextScope;
         int openScopes;
         double origin, lastClock, lastElapsed;
+        long planningDecisions;
+        readonly Queue<PlanningSample> recentPlanning=new Queue<PlanningSample>();
+        readonly Queue<PlanningSample> slowPlanning=new Queue<PlanningSample>();
+        internal PlanningProfileTrace BeginPlanning(string phase,int tiles,int creatures,int corpses,int pending,int checks,int terrain,Func<double> sampleClock=null){
+            if(!enabled)return null;
+            lock(gate){return !enabled?null:new PlanningProfileTrace(this,epoch,phase,tiles,creatures,corpses,pending,checks,terrain,sampleClock);}
+        }
+        internal void RecordPlanning(long measurementEpoch,PlanningSample sample){
+            lock(gate){
+                if(!enabled||measurementEpoch!=epoch)return;
+                sample.Sequence=++planningDecisions;recentPlanning.Enqueue(sample);while(recentPlanning.Count>32)recentPlanning.Dequeue();
+                if(sample.ElapsedMs>=50){slowPlanning.Enqueue(sample);while(slowPlanning.Count>32)slowPlanning.Dequeue();}
+            }
+        }
 
         struct DetailKey : IEquatable<DetailKey>
         {
@@ -257,6 +275,7 @@ namespace LuaActions
         void ClearLocked()
         {
             InvalidateScopesLocked();
+            planningDecisions=0;recentPlanning.Clear();slowPlanning.Clear();
             foreach (var bucket in buckets) bucket.Clear(-1);
             detailKeys.Clear(); detailDefinitions.Clear();
             for (int i = 0; i < CategoryCount; i++) detailDefinitions.Add(new DetailDefinition(i, "Other details"));
@@ -374,6 +393,9 @@ namespace LuaActions
                         Categories = new ProfilerCategorySnapshot[CategoryCount],
                         History = new ProfilerHistoryPoint[(int)(current - first + 1)]
                     };
+                    result.PlanningDecisions=planningDecisions;
+                    result.RecentPlanning=Array.ConvertAll(recentPlanning.ToArray(),p=>p.Copy());
+                    result.SlowPlanning=Array.ConvertAll(slowPlanning.ToArray(),p=>p.Copy());
                     var completed = new double[CategoryCount];
                     var detailRows = new ProfilerDetailSnapshot[detailDefinitions.Count];
                     var detailCompleted = new double[detailDefinitions.Count];

@@ -26,7 +26,12 @@ check(stackedBody.routeDeferUntil==30000 and #s.queue==1 and not stackedBody.loo
 w=world(); s=Hunt.session(); strictLoot.route={{x=100,y=100,z=7}}
 s.queue={{x=100,y=100,z=7,id=123,instance='under-self',expires=600000}}
 tile(w,100,100).items={{id=123,instance='under-self',corpse=true}}
-check(Hunt.next(strictLoot,s,w,0).kind=='step','mandatory loot can step off a corpse even at the route endpoint')
+action=Hunt.next(strictLoot,s,w,0)
+check(action.kind=='loot' and action.corpse==s.queue[1],'mandatory loot opens an exposed underfoot corpse without leaving the route endpoint')
+Hunt.result(strictLoot,s,action,'pending',0,w)
+check(Hunt.next(strictLoot,s,w,50).kind=='loot','route endpoint retains the underfoot transaction until acknowledged')
+Hunt.result(strictLoot,s,action,'complete',100,w)
+check(Hunt.next(strictLoot,s,w,150).kind=='done','route endpoint finishes only after the underfoot transaction is complete')
 w=world(); s=Hunt.session()
 s.queue={{x=101,y=100,z=7,id=123,instance='last-body',expires=600000}}
 tile(w,101,100).items={{id=123,instance='last-body',corpse=true}}

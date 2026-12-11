@@ -72,7 +72,7 @@ namespace LuaActions
         ControlOverlay overlay;
         int overlayRouteBaseline;
         readonly Stack<string> overlayRouteCaptures=new Stack<string>();
-        volatile bool sessionSkinEnabled;
+        volatile bool sessionSkinEnabled;volatile bool sessionDefensivePositioning;
         volatile int sessionKiteDistance=3;
         CaveSetup caveSetup;
         readonly ConcurrentQueue<string> messages = new ConcurrentQueue<string>();
@@ -95,6 +95,7 @@ namespace LuaActions
         TabPage routeTab, settingsTab, lootTab, mapTab, toolsTab, skillingTab;
         SkillingPanel skillingPanel; bool sessionSkilling;
         GameplayToolsPanel gameplayTools; string sessionToolName;
+        TradeMacrosPanel tradeMacros;
         TableLayoutPanel mainLayout;
         RowStyle logRowStyle;
         Button logToggle;
@@ -166,7 +167,8 @@ namespace LuaActions
             var vialTab=new TabPage("Vial helper");
             var vialHelp=new FlowLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(12),FlowDirection=FlowDirection.TopDown};
             vialHelp.Controls.Add(new Label {AutoSize=true,Text="Fill a hovered backpack with six maximum vial purchases, then return it. No backpack assignments needed."});
-            vialHelp.Controls.Add(Button("Open vial helper",OpenVialPacking));vialTab.Controls.Add(vialHelp);toolTabs.TabPages.Add(vialTab);
+            vialHelp.Controls.Add(Button("Open vial helper",OpenVialPacking));
+            vialHelp.Controls.Add(Button("Open backpack sorter",OpenBackpackSorter));vialTab.Controls.Add(vialHelp);toolTabs.TabPages.Add(vialTab);
             var toolsLayout=new TableLayoutPanel {Dock=DockStyle.Fill,RowCount=2,ColumnCount=1,Padding=new Padding(4)};
             toolsLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,36));toolsLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             var toolActions=new FlowLayoutPanel {Dock=DockStyle.Fill,WrapContents=false};
@@ -200,7 +202,8 @@ namespace LuaActions
                 nextProfileCapture=DateTime.MinValue;
             };
             profilerPanel.ExportRequested+=delegate(ProfilerSnapshot snapshot){QueueRuntimeProfile(snapshot,"manual capture",true);};
-            tabs.TabPages.AddRange(new[]{homeTab,routeTab,settingsTab,lootTab,mapTab,skillingTab,toolsTab,performanceTab});mainLayout.Controls.Add(tabs);
+            tradeMacros=new TradeMacrosPanel(root,persistSettings,delegate{return games.SelectedItem as GameChoice;},Log);var tradeTab=new TabPage("Trade macros");tradeTab.Controls.Add(tradeMacros);
+            tabs.TabPages.AddRange(new[]{homeTab,routeTab,settingsTab,lootTab,mapTab,skillingTab,toolsTab,performanceTab,tradeTab});mainLayout.Controls.Add(tabs);
             editor.TextChanged += delegate { routePanel.Reload(editor.Text); huntSettings.Reload(editor.Text); };
             var statusRow=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=1};statusRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));statusRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             status.Dock = DockStyle.Fill; status.Text = "Bereit.";status.Padding=new Padding(3,4,0,0);statusRow.Controls.Add(status);
@@ -220,12 +223,12 @@ namespace LuaActions
                 WaitForProfileWrites(400);
                 SaveSession(true); if (captureData != null) captureData.Dispose();
             };
-            games.SelectedIndexChanged += delegate { UpdateClientIdentity(); if (captureData != null) captureData.Dispose(); captureData = null; RefreshCaptureDisplay(); lootPanel.RefreshClientNames(false); };
+            games.SelectedIndexChanged += delegate { if(tradeMacros!=null&&tradeMacros.Active)tradeMacros.StopHelper(); UpdateClientIdentity(); if (captureData != null) captureData.Dispose(); captureData = null; RefreshCaptureDisplay(); lootPanel.RefreshClientNames(false); };
             timer.Interval = 75; timer.Tick += delegate { UpdateDiagnosticDemand();Drain(); UpdateButtons(); UpdateOverlay(); SaveSession(false); PollRuntimeProfile(); if (DateTime.UtcNow >= capturePollAt && (worker == null || !worker.IsAlive)) RefreshCaptureDisplay(); };
             tabs.SelectedIndexChanged+=delegate{UpdateDiagnosticDemand();};Resize+=delegate{UpdateDiagnosticDemand();};VisibleChanged+=delegate{UpdateDiagnosticDemand();};
             overlay=new ControlOverlay(new OverlayCommands {
                 Start=delegate {if(live.Enabled){overlay.SetRouteMode(false);Start(true);}},Pause=delegate{OverlayPause(false);},Resume=delegate{OverlayPause(true);},Stop=Stop,
-                ToggleSkin=ToggleSkin,ChangeDistance=ChangeKiteDistance,RouteModeChanged=OverlayRouteModeChanged,
+                ToggleDefensive=ToggleDefensive,ToggleSkin=ToggleSkin,ChangeDistance=ChangeKiteDistance,RouteModeChanged=OverlayRouteModeChanged,
                 DismissMarker=DismissMarker,ReportProblem=SaveProblemReport,
                 AddWaypoint=delegate{OverlayRouteAdd(routePanel.AppendWaypoint,"Wegpunkt gespeichert");},
                 AddStair=delegate{OverlayRouteAdd(routePanel.AppendStair,"Treppe gespeichert");},
@@ -310,13 +313,14 @@ namespace LuaActions
             if(tabs.SelectedTab==mapTab)return "map";
             if(tabs.SelectedTab==skillingTab)return "skilling";
             if(tabs.SelectedTab==performanceTab)return "performance";
+            if(tradeMacros!=null&&tabs.SelectedTab==tradeMacros.Parent)return "trade";
             return "tools";
         }
         void RestoreSavedTab(SavedSession saved)
         {
             if(toolTabs!=null)toolTabs.SelectedIndex=saved.ToolTabKey=="gameplay" ? 0 : saved.ToolTabKey=="lua" ? 1 : saved.ToolTabKey=="alerts" ? 2 : saved.ToolTabKey=="packing" ? 3 : Math.Max(1,Math.Min(2,saved.ToolTab+1));
             if(!String.IsNullOrEmpty(saved.TabKey)) {
-                tabs.SelectedTab=saved.TabKey=="home" ? homeTab : saved.TabKey=="hunt" ? settingsTab : saved.TabKey=="loot" ? lootTab : saved.TabKey=="map" ? mapTab : saved.TabKey=="tools" ? toolsTab : saved.TabKey=="skilling" ? skillingTab : saved.TabKey=="performance" ? performanceTab : routeTab;
+                tabs.SelectedTab=saved.TabKey=="home" ? homeTab : saved.TabKey=="hunt" ? settingsTab : saved.TabKey=="loot" ? lootTab : saved.TabKey=="map" ? mapTab : saved.TabKey=="tools" ? toolsTab : saved.TabKey=="skilling" ? skillingTab : saved.TabKey=="performance" ? performanceTab : saved.TabKey=="trade" ? (TabPage)tradeMacros.Parent : routeTab;
                 return;
             }
             // Migration from the former seven top-level tabs.
@@ -339,6 +343,10 @@ namespace LuaActions
         internal void ShowLootAlertForSmokeTest() {tabs.SelectedTab=toolsTab;toolTabs.SelectedIndex=2;}
         internal void ShowGameplayToolsForSmokeTest(bool afterCombat) {tabs.SelectedTab=toolsTab;toolTabs.SelectedIndex=0;if(afterCombat)gameplayTools.ShowAfterCombatForSmokeTest();}
         internal void ShowSkillingForSmokeTest() {tabs.SelectedTab=skillingTab;}
+        internal void ShowTradeMacrosForSmokeTest() {tabs.SelectedTab=tradeMacros.Parent as TabPage;}
+#if TESTS
+        internal void ShowTradeDelaysForSmokeTest() {ShowTradeMacrosForSmokeTest();tradeMacros.ShowDelaysForSmokeTest();}
+#endif
         internal void ShowVirtualSpeedForSmokeTest() {
             tabs.SelectedTab=homeTab;virtualClicks.Checked=true;virtualLootSpeed.SelectedIndex=2;PerformLayout();Application.DoEvents();
             if(!virtualLootSpeed.Visible||!virtualLootSpeed.Parent.ClientRectangle.Contains(virtualLootSpeed.Bounds)||virtualLootSpeed.SelectedIndex!=2)throw new Exception("Virtual speed selector is clipped or unavailable.");
@@ -590,6 +598,7 @@ namespace LuaActions
         {
             if(editor.Text!=calibrationSource){calibrationSource=editor.Text;ReadCalibration(calibrationSource);}
             bool running = worker != null && worker.IsAlive;
+            if(tradeMacros!=null)tradeMacros.UpdateHuntState(running);
             if(insightsPanel!=null)insightsPanel.SetBusy(running);
             live.Visible=pauseButton.Visible=true;
             lootPanel.Enabled=!running;
@@ -626,12 +635,18 @@ namespace LuaActions
             else status.Text = UiEnglish.Text(runStatus);
             if(home!=null)home.SetReadiness(StartReadiness());
         }
-        void Stop() { if(routeRecorderWindow!=null&&!routeRecorderWindow.IsDisposed)routeRecorderWindow.StopCapture(); if (cancel != null) cancel.Cancel(); if (caveSetup != null) caveSetup.CancelCapture(); }
+        void Stop() { if(tradeMacros!=null&&(tradeMacros.Active||tradeMacros.Busy))tradeMacros.StopHelper(); if(routeRecorderWindow!=null&&!routeRecorderWindow.IsDisposed)routeRecorderWindow.StopCapture(); if (cancel != null) cancel.Cancel(); if (caveSetup != null) caveSetup.CancelCapture(); }
         void OverlayPause(bool resume)
         {
             if (worker==null || !worker.IsAlive || pauseSession==null) return;
             if (resume) pauseSession.RequestResume(); else pauseSession.RequestPause();
             UpdateButtons(); UpdateOverlay();
+        }
+        void ToggleDefensive(){
+            try{var settings=HuntSettings.Read(editor.Text);settings.DefensivePositioning=worker!=null&&worker.IsAlive?!sessionDefensivePositioning:!settings.DefensivePositioning;
+                editor.Text=EditorText(settings.Write(editor.Text));sessionDefensivePositioning=settings.DefensivePositioning;
+                Log("Defensive positioning "+(settings.DefensivePositioning?"ON":"OFF")+"; applies to the next planning decision.");UpdateOverlay();
+            }catch(Exception e){Log(Error(e));}
         }
         void ToggleSkin()
         {
@@ -703,7 +718,7 @@ namespace LuaActions
                 bool supports=!(running && sessionSkilling) && HuntSettings.Supports(editor.Text);
                 HuntSettings settings=supports ? HuntSettings.Read(editor.Text) : null;
                 bool skin=running ? sessionSkinEnabled : settings!=null&&settings.SkinEnabled;
-                overlay.SetSkin(skin,supports);overlay.SetDistance(running ? sessionKiteDistance : settings!=null ? settings.KiteDistance : 3);
+                overlay.SetDefensive(running?sessionDefensivePositioning:settings!=null&&settings.DefensivePositioning,supports);overlay.SetSkin(skin,supports);overlay.SetDistance(running ? sessionKiteDistance : settings!=null ? settings.KiteDistance : 3);
                 overlay.SetRoute(!running&&!routeRecordingOpen&&routePanel.HasRoute,routePanel.OverlaySummary(overlayRouteCaptures.Count),routePanel.OverlayDirection,routePanel.OverlayFloor);
                 overlay.Track(Native.Bounds(game.Handle));
                 if (!overlay.Visible) overlay.Show();
@@ -923,6 +938,7 @@ namespace LuaActions
         void Start(bool isLive, bool dataOnly = false, int gameplayMode=0)
         {
             if ((worker != null && worker.IsAlive) || caveSetup != null || routePlannerOpen || routeRecordingOpen || lootImportOpen) return;
+            if(tradeMacros!=null&&tradeMacros.Busy){Log("Wait for the current trade/coin action to finish before starting the hunt.");return;}
             bool assistant=isLive && gameplayMode>0;
             bool skilling=isLive && !assistant && tabs.SelectedTab==skillingTab;
             try { if (!skilling && !assistant && routePanel.HasRoute) routePanel.Commit(); } catch (Exception e) { Log(Error(e)); return; }
@@ -968,7 +984,7 @@ namespace LuaActions
                     lootOptions.AddRuntimeNormalMonsterNames(profileSettings.TargetNames,profileSettings.SafeMonsterNames,profileSettings.SkinTargets);
                 }
             } catch(Exception e) {Log(Error(e));return;}
-            if (profileSettings!=null) { sessionSkinEnabled=profileSettings.SkinEnabled; sessionKiteDistance=profileSettings.KiteDistance; }
+            if (profileSettings!=null) { sessionDefensivePositioning=profileSettings.DefensivePositioning;sessionSkinEnabled=profileSettings.SkinEnabled; sessionKiteDistance=profileSettings.KiteDistance; }
             var caveConfig = new CaveConfig();
             // The world hunt has no dependency on old minimap calibration files.
             if (source.Contains("bot.walkTo") || source.Contains("bot.routeSize"))
@@ -976,6 +992,7 @@ namespace LuaActions
             try { Runner.Validate(source); } catch (Exception e) { Log(Error(e)); return; }
             if (cancel != null) cancel.Dispose();
             cancel = new CancellationTokenSource(); var token = cancel.Token;
+            if(tradeMacros!=null&&!tradeMacros.TryEnterHunt()){Log("Finish the trade action or point recording before starting the hunt.");return;}
             sessionSkilling=skilling || assistant;sessionToolName=skilling ? "Skilling" : gameplayMode==1 ? "Loot sorter" : gameplayMode==2 ? "After-combat looter" : null;
             pauseSession=isLive && readClient && (skilling || assistant || HuntSettings.Supports(source)) ? new PauseSession(
                 delegate { return useBackgroundInput?Native.UnfocusedWindowAvailable(game.Handle,game.Pid):Native.GetForegroundWindow()==game.Handle; },
@@ -1045,7 +1062,14 @@ namespace LuaActions
                     else sink = dataOnly ? (IActionSink)new DataOnlySink() : new PreviewSink();
                     string sessionLibrary=Runner.LoadHuntLibrary(root);
                     if(isLive){flightLibraryHash=FlightRecorder.Hash(sessionLibrary);var recorder=new FlightRecorder();recorder.CaptureIntervalMs=recorderMode==1?200:500;recorder.Enabled=recorderMode!=2;flightRecorder=recorder;}
-                    new Runner(sink, Log, caveConfig, connection, sessionLibrary, sessionPause,delegate { return sessionSkinEnabled; },delegate { return sessionKiteDistance; },delegate(DebugMapFrame frame) { Interlocked.Exchange(ref pendingDebugMap,frame); },lootOptions,isLive ? new AdaptiveStore(root,Log) : null,isLive ? new GreetingStore(root,Log) : null) { ResponsePacing=pacing,RouteAnalysis=collectRouteInsights?routeInsights:null,Recorder=isLive ? flightRecorder : null,Profiler=runtimeProfiler,DebugDetailsRequested=delegate{return fullMapRequested;},ThrottleVisualDiagnostics=true,SortOptions=sortOptions,ExperimentalLootSpeed=isLive?selectedLootSpeed:VirtualLootSpeed.Normal,PreciseTargeting=isLive&&useVirtualClicks }.Run(source, token);
+                    var runner=new Runner(sink, Log, caveConfig, connection, sessionLibrary, sessionPause,delegate { return sessionSkinEnabled; },delegate { return sessionKiteDistance; },delegate(DebugMapFrame frame) { Interlocked.Exchange(ref pendingDebugMap,frame); },lootOptions,isLive ? new AdaptiveStore(root,Log) : null,isLive ? new GreetingStore(root,Log) : null) { DefensivePositioning=delegate{return sessionDefensivePositioning;},ResponsePacing=pacing,RouteAnalysis=collectRouteInsights?routeInsights:null,Recorder=isLive ? flightRecorder : null,Profiler=runtimeProfiler,DebugDetailsRequested=delegate{return fullMapRequested;},ThrottleVisualDiagnostics=true,SortOptions=sortOptions,ExperimentalLootSpeed=isLive?selectedLootSpeed:VirtualLootSpeed.Normal,PreciseTargeting=isLive&&useVirtualClicks };
+                    if(isLive&&connection!=null&&tradeMacros!=null){
+                        IWindowActionSink coinSink=useVirtualClicks?sink as IWindowActionSink:new LiveSink(game.Handle,game.Pid,virtualClicks:true,virtualLootSpeed:selectedLootSpeed,background:useBackgroundInput);
+                        if(!useVirtualClicks&&sessionPause!=null)coinSink=new PausableSink(coinSink,sessionPause);
+                        var coinClock=Stopwatch.StartNew();var coins=new CoinConverter(connection,coinSink,delegate{return coinClock.ElapsedMilliseconds;},Log,delegate{return tradeMacros.GoldEnabled;},delegate{return tradeMacros.PlatinumEnabled;},delegate{return runner.AuxiliaryInventoryAllowed;});
+                        runner.AuxiliaryAction=delegate(CancellationToken ct){if(sessionPause!=null&&sessionPause.Requested)return;try{coins.Tick(ct);}catch(PauseInterrupted){}};
+                    }
+                    runner.Run(source, token);
                     runStatus="Skript beendet."; Log(runStatus);
                 }
                 catch (OperationCanceledException) { runStatus="Gestoppt."; Log(runStatus); }
@@ -1104,6 +1128,10 @@ namespace LuaActions
                 form.ShowSettingsForSmokeTest(); Application.DoEvents();
                 using (var bitmap = new Bitmap(form.Width, form.Height))
                 { form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size)); bitmap.Save(Path.Combine(root, "settings-ui-smoke.png")); }
+                form.ShowTradeMacrosForSmokeTest();Application.DoEvents();
+                using(var bitmap=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(bitmap,new Rectangle(Point.Empty,bitmap.Size));bitmap.Save(Path.Combine(root,"trade-macros-ui-smoke.png"));}
+                form.ShowTradeDelaysForSmokeTest();Application.DoEvents();
+                using(var bitmap=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(bitmap,new Rectangle(Point.Empty,bitmap.Size));bitmap.Save(Path.Combine(root,"trade-delays-ui-smoke.png"));}
                 form.ShowManaPotionForSmokeTest();Application.DoEvents();
                 using(var bitmap=new Bitmap(form.Width,form.Height))
                 {form.DrawToBitmap(bitmap,new Rectangle(Point.Empty,bitmap.Size));bitmap.Save(Path.Combine(root,"mana-potion-ui-smoke.png"));}

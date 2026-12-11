@@ -40,6 +40,12 @@ namespace LuaActions
         public decimal HealingSeconds = 1;
         public string HealingMode="key";
         public int HealingManaAbove=200;
+        public bool HealthPotionEnabled;
+        public string HealthPotionKey="F4";
+        public int HealthPotionBelow=60;
+        public decimal HealthPotionSeconds=1;
+        public string RecoveryPriority="heal,health,mana";
+        public static readonly string[] RecoveryOrders={"heal,health,mana","health,heal,mana"};
         public bool ManaPotionEnabled;
         public string ManaPotionKey="F3";
         public int ManaPotionBelow=200;
@@ -48,7 +54,7 @@ namespace LuaActions
         public string FoodName="brown mushroom";
         public decimal FoodSeconds=60;
         public bool FoodFromCorpses;
-        public bool ExperimentalKiting;
+        public bool ExperimentalKiting;public bool DefensivePositioning;
         public bool KiteTowardLastWaypoint;
         public bool DiagonalWalking=true;
         public bool DiagonalKiting;
@@ -63,6 +69,7 @@ namespace LuaActions
         public int LootDistance=3;
         public bool LootBeforeRoute;
         public bool LootBeforeCombat;
+        public bool RightClickLootWhileMoving;
         public bool PassableShortcuts=true;
         public bool EscapeForeignMonsters;
         public bool EscapePortalMonsters;
@@ -126,7 +133,7 @@ namespace LuaActions
             string literal = call.Groups[2].Value;
             // Only literal data reaches MoonSharp. No calls, indexing, operators or loops.
             var tokens = new Regex(@"\G(?:\s+|[{},=]|\d+|'[^'\\\r\n]*'|""[^""\\\r\n]*""|[A-Za-z_][A-Za-z_0-9]*)");
-            var names = new HashSet<string>(new[] { "skinTargets", "priorityTargets", "escapeForeignMonsters", "escapePortalMonsters", "safeMonsterNames", "spellBlockedTargets", "blockedTargets", "focusTarget", "priorityMinNearby", "focusPursuitMaxNearby", "focusPursuitRange", "greetPlayers", "diagonalWalking", "diagonalKiting", "kiteTowardLastWaypoint", "preferDiagonal", "lootBeforeRoute", "lootBeforeCombat", "passableShortcuts", "lootDistance", "kiteDistance", "skinEnabled", "experimentalKiting", "experimentalAdaptive", "rounds", "roundDelayMs", "returnToStart", "attackRange", "attackSpells", "lightSpell", "onlyWhenNoMonsters", "healing", "manaPotion", "belowMana", "food", "itemName", "eatFromCorpses", "mode", "manaAbove", "rune", "runeX", "runeY", "selfX", "selfY", "width", "height", "itemId", "containerId", "containerType", "containerName", "slot", "autoSelf", "belowPercent", "enabled", "key", "mana", "cooldownMs", "intervalMs", "range", "minTargets", "highestHealth", "true", "false" });
+            var names = new HashSet<string>(new[] { "rightClickLootWhileMoving", "skinTargets", "priorityTargets", "escapeForeignMonsters", "escapePortalMonsters", "safeMonsterNames", "spellBlockedTargets", "blockedTargets", "focusTarget", "priorityMinNearby", "focusPursuitMaxNearby", "focusPursuitRange", "greetPlayers", "diagonalWalking", "diagonalKiting", "kiteTowardLastWaypoint", "preferDiagonal", "lootBeforeRoute", "lootBeforeCombat", "passableShortcuts", "lootDistance", "kiteDistance", "skinEnabled", "experimentalKiting", "defensivePositioning", "experimentalAdaptive", "rounds", "roundDelayMs", "returnToStart", "attackRange", "attackSpells", "lightSpell", "onlyWhenNoMonsters", "healing", "healthPotion", "recoveryPriority", "manaPotion", "belowMana", "food", "itemName", "eatFromCorpses", "mode", "manaAbove", "rune", "runeX", "runeY", "selfX", "selfY", "width", "height", "itemId", "containerId", "containerType", "containerName", "slot", "autoSelf", "belowPercent", "enabled", "key", "mana", "cooldownMs", "intervalMs", "range", "minTargets", "highestHealth", "true", "false" });
             for (int at = 0; at < literal.Length;)
             {
                 var token = tokens.Match(literal, at);
@@ -135,7 +142,7 @@ namespace LuaActions
             }
             var table = new Script(CoreModules.None).DoString("return " + literal).Table;
             result.Rounds = checked((int)Number(table, "rounds", 1));
-            result.KiteDistance=checked((int)Number(table,"kiteDistance",3)); result.ExperimentalKiting=Flag(table,"experimentalKiting",false); result.KiteTowardLastWaypoint=Flag(table,"kiteTowardLastWaypoint",false); result.DiagonalWalking=Flag(table,"diagonalWalking",true); result.DiagonalKiting=Flag(table,"diagonalKiting",false); result.FocusTarget=Flag(table,"focusTarget",false); result.PriorityMinNearby=checked((int)Number(table,"priorityMinNearby",0)); result.FocusPursuitMaxNearby=checked((int)Number(table,"focusPursuitMaxNearby",0)); result.FocusPursuitRange=checked((int)Number(table,"focusPursuitRange",3)); result.GreetPlayers=Flag(table,"greetPlayers",false); result.ExperimentalAdaptive=Flag(table,"experimentalAdaptive",false); result.SkinEnabled=Flag(table,"skinEnabled",result.SkinEnabled);
+            result.KiteDistance=checked((int)Number(table,"kiteDistance",3)); result.ExperimentalKiting=Flag(table,"experimentalKiting",false);result.DefensivePositioning=Flag(table,"defensivePositioning",false); result.KiteTowardLastWaypoint=Flag(table,"kiteTowardLastWaypoint",false); result.DiagonalWalking=Flag(table,"diagonalWalking",true); result.DiagonalKiting=Flag(table,"diagonalKiting",false); result.FocusTarget=Flag(table,"focusTarget",false); result.PriorityMinNearby=checked((int)Number(table,"priorityMinNearby",0)); result.FocusPursuitMaxNearby=checked((int)Number(table,"focusPursuitMaxNearby",0)); result.FocusPursuitRange=checked((int)Number(table,"focusPursuitRange",3)); result.GreetPlayers=Flag(table,"greetPlayers",false); result.ExperimentalAdaptive=Flag(table,"experimentalAdaptive",false); result.SkinEnabled=Flag(table,"skinEnabled",result.SkinEnabled);
             var priorityNames=table.Get("priorityTargets");
             if(!priorityNames.IsNil()) {
                 if(priorityNames.Type!=DataType.Table || priorityNames.Table.Length>64) throw new ArgumentException("Prioritaetsziele: maximal 64 Namen.");
@@ -151,6 +158,7 @@ namespace LuaActions
             result.AttackRange=checked((int)Number(table,"attackRange",result.AttackRange));
             result.LootDistance=checked((int)Number(table,"lootDistance",3));
             result.LootBeforeRoute=Flag(table,"lootBeforeRoute",false);result.LootBeforeCombat=Flag(table,"lootBeforeCombat",false);
+            result.RightClickLootWhileMoving=Flag(table,"rightClickLootWhileMoving",false);
             result.PassableShortcuts=Flag(table,"passableShortcuts",true);
             result.EscapeForeignMonsters=Flag(table,"escapeForeignMonsters",false);
             result.EscapePortalMonsters=Flag(table,"escapePortalMonsters",false);
@@ -181,6 +189,15 @@ namespace LuaActions
                     result.Rune=new RuneHealingSettings { RuneX=(int)Number(r.Table,"runeX",-1), RuneY=(int)Number(r.Table,"runeY",-1), SelfX=(int)Number(r.Table,"selfX",-1), SelfY=(int)Number(r.Table,"selfY",-1), Width=(int)Number(r.Table,"width",0), Height=(int)Number(r.Table,"height",0),
                         RuneItemId=(int)Number(r.Table,"itemId",0),RuneContainerId=(int)Number(r.Table,"containerId",-1),RuneContainerType=(int)Number(r.Table,"containerType",0),RuneContainerName=Text(r.Table,"containerName",null),RuneSlot=(int)Number(r.Table,"slot",-1),AutoSelf=Flag(r.Table,"autoSelf",false) };
                 }
+            }
+            result.RecoveryPriority=Text(table,"recoveryPriority","heal,health,mana");
+            var healthValue=table.Get("healthPotion");
+            if(!healthValue.IsNil()) {
+                if(healthValue.Type!=DataType.Table)throw new ArgumentException("Invalid health potion settings.");
+                result.HealthPotionEnabled=Flag(healthValue.Table,"enabled",false);
+                result.HealthPotionKey=Text(healthValue.Table,"key","F4");
+                result.HealthPotionBelow=checked((int)Number(healthValue.Table,"belowPercent",60));
+                result.HealthPotionSeconds=Number(healthValue.Table,"intervalMs",1000)/1000;
             }
             var potionValue=table.Get("manaPotion");
             if(!potionValue.IsNil()) {
@@ -244,6 +261,9 @@ namespace LuaActions
             if (LightMana < 0 || LightMana > 1000000 || LightSeconds < .25m || LightSeconds > 3600 || Attacks.Count > 8) throw new ArgumentException("Ungueltige Zauberwerte.");
             LightKey = Key(LightKey);
             HealingKey = Key(HealingKey);
+            HealthPotionKey=Key(HealthPotionKey);
+            if(HealthPotionBelow<1||HealthPotionBelow>100||HealthPotionSeconds<.25m||HealthPotionSeconds>60)throw new ArgumentException("Health potion: HP 1-100%, interval 0.25-60 s.");
+            if(Array.IndexOf(RecoveryOrders,RecoveryPriority)<0)throw new ArgumentException("Invalid recovery priority.");
             ManaPotionKey=Key(ManaPotionKey);
             if(ManaPotionBelow<1 || ManaPotionBelow>1000000 || ManaPotionSeconds<.25m || ManaPotionSeconds>60)
                 throw new ArgumentException("Mana-Trank: Grenze 1-1000000 Mana, Abstand 0.25-60 s.");
@@ -288,6 +308,7 @@ namespace LuaActions
             }
             var run = RunCall.Match(source); string name = run.Groups[1].Value;
             var b = new StringBuilder(Begin + "\r\nHunt.configure(" + name + ", {\r\n");
+            b.Append("    defensivePositioning = "+Bool(DefensivePositioning)+",\r\n");
             b.Append("    experimentalKiting = "+Bool(ExperimentalKiting)+",\r\n");
             b.Append("    kiteTowardLastWaypoint = "+Bool(KiteTowardLastWaypoint)+",\r\n");
             b.Append("    diagonalWalking = "+Bool(DiagonalWalking)+",\r\n");
@@ -308,6 +329,7 @@ namespace LuaActions
             b.Append("    kiteDistance = "+KiteDistance+",\r\n");
             b.Append("    lootDistance = "+LootDistance+",\r\n");
             b.Append("    lootBeforeCombat = "+(LootBeforeCombat ? "true" : "false")+",\r\n");
+            b.Append("    rightClickLootWhileMoving = "+Bool(RightClickLootWhileMoving)+",\r\n");
             b.Append("    lootBeforeRoute = "+(LootBeforeRoute ? "true" : "false")+",\r\n");
             b.Append("    passableShortcuts = "+Bool(PassableShortcuts)+",\r\n");
             b.Append("    escapeForeignMonsters = "+Bool(EscapeForeignMonsters)+",\r\n");
@@ -329,6 +351,8 @@ namespace LuaActions
                 b.Append("}");
             }
             b.Append("},\r\n");
+            b.Append("    healthPotion = {enabled="+Bool(HealthPotionEnabled)+", key='"+HealthPotionKey+"', belowPercent="+HealthPotionBelow+", intervalMs="+Ms(HealthPotionSeconds)+"},\r\n");
+            b.Append("    recoveryPriority = '"+RecoveryPriority+"',\r\n");
             b.Append("    manaPotion = {enabled="+Bool(ManaPotionEnabled)+", key='"+ManaPotionKey+"', belowMana="+ManaPotionBelow+", intervalMs="+Ms(ManaPotionSeconds)+"},\r\n");
             b.Append("    food = {enabled="+Bool(FoodEnabled)+", itemName="+Literal(FoodName)+", intervalMs="+Ms(FoodSeconds)+", eatFromCorpses="+Bool(FoodFromCorpses)+"}\r\n") ;
             b.Append("})\r\n" + End + "\r\n");
@@ -356,6 +380,7 @@ namespace LuaActions
         readonly TextBox priorityTargetNames=new TextBox {Width=430};
         readonly NumericUpDown lootDistance=Numeric(1,10,3,0);
         readonly CheckBox lootBeforeCombat=new CheckBox {Text="Loot killed mobs before selecting the next target",AutoSize=true};
+        readonly CheckBox movingRightClickLoot=new CheckBox {Text="Rechtsklick-Loot beim Laufen (experimentell, nur Gold)",AutoSize=true};
         readonly CheckBox lootBeforeRoute=new CheckBox { Text="Erreichbare Leichen zuerst looten; blockierte spaeter", AutoSize=true };
         readonly CheckBox passableShortcuts=new CheckBox { Text="Begehbare Bodenobjekte nutzen, wenn der Weg dadurch kuerzer ist", AutoSize=true, Checked=true };
         readonly CheckBox escapeForeignMonsters=new CheckBox { Text="Bei fremdem Monster zum ersten Wegpunkt zurueckziehen", AutoSize=true };
@@ -368,11 +393,16 @@ namespace LuaActions
         readonly CheckBox diagonalWalking = new CheckBox { Text="Diagonal laufen, wenn der Gesamtweg dadurch kuerzer wird", AutoSize=true, Checked=true };
         readonly CheckBox diagonalKiting = new CheckBox { Text="Diagonales Kiten / seitliche Kampfpositionen", AutoSize=true };
         readonly CheckBox kiteTowardLastWaypoint = new CheckBox { Text="Zum letzten Wegpunkt kiten", AutoSize=true };
+        readonly CheckBox defensivePositioning=new CheckBox {Text="Defensive positioning: use walls / chokepoints",AutoSize=true};
         readonly CheckBox experimentalKiting = new CheckBox { Text="Experimentell: Kiting + Zielwahl", AutoSize=true };
         readonly CheckBox experimentalAdaptive = new CheckBox { Text="Experimentell: Lernendes Hunting", AutoSize=true };
         readonly TextBox healingKey = new TextBox { Text="2", Width=65 };
         readonly NumericUpDown healingPercent=Numeric(1,100,50,0), healingSeconds=Numeric(.25m,1.5m,1,2);
         readonly NumericUpDown healingManaAbove=Numeric(0,1000000,200,0);
+        readonly CheckBox healthPotionEnabled=new CheckBox {Text="Healing potion",AutoSize=true};
+        readonly TextBox healthPotionKey=new TextBox {Text="F4",Width=65};
+        readonly NumericUpDown healthPotionBelow=Numeric(1,100,60,0),healthPotionSeconds=Numeric(.25m,60,1,2);
+        readonly ComboBox recoveryPriority=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,Width=340};
         readonly CheckBox manaPotionEnabled=new CheckBox {Text="Mana-Trank automatisch",AutoSize=true};
         readonly TextBox manaPotionKey=new TextBox {Text="F3",Width=65};
         readonly NumericUpDown manaPotionBelow=Numeric(1,1000000,200,0), manaPotionSeconds=Numeric(.25m,60,1,2);
@@ -413,7 +443,7 @@ namespace LuaActions
             reset.Click+=delegate { try { if(resetLearning!=null) resetLearning(); } catch(Exception e) { log("Lerndaten: "+e.Message); } };
             adaptiveRow.Controls.Add(reset);general.Controls.Add(adaptiveRow);
             experimentalAdaptive.CheckedChanged+=delegate { TryCommit(); };
-            var kiteRow=new FlowLayoutPanel {AutoSize=true};kiteRow.Controls.Add(experimentalKiting);kiteRow.Controls.Add(diagonalKiting);kiteRow.Controls.Add(kiteTowardLastWaypoint);Labelled(kiteRow,"Abstand:",kiteDistance);combat.Controls.Add(kiteRow);
+            var kiteRow=new FlowLayoutPanel {AutoSize=true};kiteRow.Controls.Add(experimentalKiting);kiteRow.Controls.Add(diagonalKiting);kiteRow.Controls.Add(kiteTowardLastWaypoint);Labelled(kiteRow,"Abstand:",kiteDistance);combat.Controls.Add(kiteRow);combat.Controls.Add(defensivePositioning);
             var priorityRow=new FlowLayoutPanel {AutoSize=true};Labelled(priorityRow,"Prioritaetsziele:",priorityTargetNames);Labelled(priorityRow,"andere Monster min.:",priorityMinNearby);combat.Controls.Add(priorityRow);
             var focusRow=new FlowLayoutPanel {AutoSize=true};focusRow.Controls.Add(focusTarget);Labelled(focusRow,"andere Monster max.:",focusPursuitMaxNearby);Labelled(focusRow,"Radius:",focusPursuitRange);combat.Controls.Add(focusRow);
             tips.SetToolTip(priorityTargetNames,"Kommagetrennte Monsternamen, die vor anderen Jagdzielen ausgewaehlt und verfolgt werden, solange der eingestellte Gruppendruck erlaubt ist.");
@@ -421,11 +451,14 @@ namespace LuaActions
             tips.SetToolTip(focusTarget,"Das festgehaltene fliehende Ziel bleibt bevorzugt, solange der eingestellte Gruppendruck nicht ueberschritten wird.");
             skinEnabled.CheckedChanged+=delegate { TryCommit(); };lootPage.Controls.Add(skinEnabled);
             var skinRow=new FlowLayoutPanel {AutoSize=true};Labelled(skinRow,"Skin-Monster:",skinTargets);lootPage.Controls.Add(skinRow);skinTargets.Validated+=delegate {TryCommit();};
-            var lootRow=new FlowLayoutPanel {AutoSize=true};Labelled(lootRow,"Reichweite:",lootDistance);lootPage.Controls.Add(lootRow);lootPage.Controls.Add(lootBeforeRoute);lootPage.Controls.Add(lootBeforeCombat);lootPage.Controls.Add(passableShortcuts);
+            var lootRow=new FlowLayoutPanel {AutoSize=true};Labelled(lootRow,"Reichweite:",lootDistance);lootPage.Controls.Add(lootRow);lootPage.Controls.Add(lootBeforeRoute);lootPage.Controls.Add(lootBeforeCombat);lootPage.Controls.Add(movingRightClickLoot);lootPage.Controls.Add(passableShortcuts);
+            movingRightClickLoot.CheckedChanged+=delegate{TryCommit();};
+            tips.SetToolTip(movingRightClickLoot,"Nur einfacher Rechtsklick-Loot beim Laufen. Item-Transfers, Leichen verschieben und Skinning warten weiterhin auf Stillstand. Unsichere Klicks werden auf einen spaeteren sicheren Vorbeigang verschoben.");
             lootDistance.ValueChanged+=delegate { TryCommit(); };lootBeforeRoute.CheckedChanged+=delegate { TryCommit(); };lootBeforeCombat.CheckedChanged+=delegate {TryCommit();};passableShortcuts.CheckedChanged+=delegate { TryCommit(); };
             safety.Controls.Add(escapePortalMonsters);var escapeRow=new FlowLayoutPanel {AutoSize=true};escapeRow.Controls.Add(escapeForeignMonsters);Labelled(escapeRow,"Erlaubte Namen:",safeMonsterNames);safety.Controls.Add(escapeRow);
             tips.SetToolTip(escapePortalMonsters,"Portal-Monster und bestaetigte Gefahrenfelder loesen sofort den sicheren Rueckzug aus.");
             escapePortalMonsters.CheckedChanged+=delegate {TryCommit();};escapeForeignMonsters.CheckedChanged+=delegate {safeMonsterNames.Enabled=escapeForeignMonsters.Checked;TryCommit();};safeMonsterNames.Validated+=delegate {TryCommit();};
+            defensivePositioning.CheckedChanged+=delegate{TryCommit();};
             experimentalKiting.CheckedChanged+=delegate {diagonalKiting.Enabled=kiteTowardLastWaypoint.Enabled=experimentalKiting.Checked;TryCommit();};kiteTowardLastWaypoint.CheckedChanged+=delegate {TryCommit();};diagonalKiting.CheckedChanged+=delegate {TryCommit();};kiteDistance.ValueChanged+=delegate { TryCommit(); };
             focusTarget.CheckedChanged+=delegate {focusPursuitMaxNearby.Enabled=focusPursuitRange.Enabled=focusTarget.Checked || !String.IsNullOrWhiteSpace(priorityTargetNames.Text);TryCommit();};
             priorityTargetNames.Validated+=delegate {focusPursuitMaxNearby.Enabled=focusPursuitRange.Enabled=focusTarget.Checked || !String.IsNullOrWhiteSpace(priorityTargetNames.Text);TryCommit();};greetPlayers.CheckedChanged+=delegate { TryCommit(); };diagonalWalking.CheckedChanged+=delegate { TryCommit(); };
@@ -435,6 +468,10 @@ namespace LuaActions
             var runeRow=new FlowLayoutPanel {AutoSize=true};
             runeCapture.Click+=delegate { log("Open the rune backpack in the selected game, hover the rune and press "+runeCaptureShortcut+". Stand still, then save."); };
             Labelled(runeRow,"Heiltaste ab Mana:",healingManaAbove);runeRow.Controls.Add(runeCapture);runeRow.Controls.Add(runeStatus);supply.Controls.Add(runeRow);
+            var healthRow=new FlowLayoutPanel {AutoSize=true};healthRow.Controls.Add(healthPotionEnabled);Labelled(healthRow,"Key:",healthPotionKey);Labelled(healthRow,"HP below %:",healthPotionBelow);Labelled(healthRow,"Interval (s):",healthPotionSeconds);supply.Controls.Add(healthRow);
+            recoveryPriority.Items.AddRange(new object[]{"Spell/rune first","Healing potion first"});recoveryPriority.SelectedIndex=0;
+            var recoveryRow=new FlowLayoutPanel {AutoSize=true};Labelled(recoveryRow,"Healing priority:",recoveryPriority);supply.Controls.Add(recoveryRow);
+            tips.SetToolTip(recoveryPriority,"Preferred healing method when both are due. Mana potions stay lower priority. Health and mana potions share a cooldown.");
             var potionRow=new FlowLayoutPanel {AutoSize=true};potionRow.Controls.Add(manaPotionEnabled);Labelled(potionRow,"Taste:",manaPotionKey);Labelled(potionRow,"Mana unter:",manaPotionBelow);Labelled(potionRow,"Abstand:",manaPotionSeconds);supply.Controls.Add(potionRow);
             var foodRow=new FlowLayoutPanel {AutoSize=true};foodRow.Controls.Add(foodEnabled);foodRow.Controls.Add(foodFromCorpses);Labelled(foodRow,"Items:",foodName);Labelled(foodRow,"Abstand:",foodSeconds);supply.Controls.Add(foodRow);
             tips.SetToolTip(foodFromCorpses,"Food im sichtbaren Leichenfenster direkt essen. Item-Loot muss eingerichtet und aktiv sein.");
@@ -458,7 +495,8 @@ namespace LuaActions
             var light=new FlowLayoutPanel {Dock=DockStyle.Fill,WrapContents=false};light.Controls.Add(lightEnabled);light.Controls.Add(lightOnlyWhenNoMonsters);Labelled(light,"Taste:",lightKey);Labelled(light,"Mana:",lightMana);Labelled(light,"Alle (s):",lightSeconds);spellLayout.Controls.Add(light);
             rounds.ValueChanged += delegate { if (!syncing && rounds.Value>1) returnStart.Checked=true; TryCommit(); };
             delay.ValueChanged += delegate { if (!syncing && delay.Value>0) returnStart.Checked=true; TryCommit(); };
-            foreach (var n in new[]{lightMana,lightSeconds,healingPercent,healingSeconds,attackRange,healingManaAbove,foodSeconds,manaPotionBelow,manaPotionSeconds,priorityMinNearby,focusPursuitMaxNearby,focusPursuitRange}) n.ValueChanged += delegate { TryCommit(); };
+            foreach (var n in new[]{healthPotionBelow,healthPotionSeconds,lightMana,lightSeconds,healingPercent,healingSeconds,attackRange,healingManaAbove,foodSeconds,manaPotionBelow,manaPotionSeconds,priorityMinNearby,focusPursuitMaxNearby,focusPursuitRange}) n.ValueChanged += delegate { TryCommit(); };
+            healthPotionEnabled.CheckedChanged+=delegate{healthPotionKey.Enabled=healthPotionBelow.Enabled=healthPotionSeconds.Enabled=healthPotionEnabled.Checked;TryCommit();};healthPotionKey.Validated+=delegate{TryCommit();};recoveryPriority.SelectedIndexChanged+=delegate{TryCommit();};
             manaPotionEnabled.CheckedChanged+=delegate {manaPotionKey.Enabled=manaPotionBelow.Enabled=manaPotionSeconds.Enabled=manaPotionEnabled.Checked;TryCommit();};manaPotionKey.Validated+=delegate {TryCommit();};
             foodEnabled.CheckedChanged+=delegate {foodName.Enabled=foodSeconds.Enabled=foodFromCorpses.Enabled=foodEnabled.Checked;TryCommit();};foodFromCorpses.CheckedChanged+=delegate{TryCommit();};foodName.Validated+=delegate {TryCommit();};
             healingEnabled.CheckedChanged += delegate { TryCommit(); }; healingKey.Validated += delegate { TryCommit(); };
@@ -474,6 +512,11 @@ namespace LuaActions
                 var skin=(CheckBox)QuickField(quick,settings.skinEnabled);skin.Checked=!skin.Checked;if(HuntSettings.Read(text).SkinEnabled!=skin.Checked)throw new Exception("Quick skin toggle was not committed.");
                 var changed=HuntSettings.Read(text);changed.HealingPercent=47;changed.SkinEnabled=!skin.Checked;text=changed.Write(text);int before=writes;settings.Reload(text);
                 if(hp.Value!=47||skin.Checked!=changed.SkinEnabled||writes!=before)throw new Exception("Profile reload must synchronize quick settings without rewriting the profile.");
+                settings.defensivePositioning.Checked=true;if(!HuntSettings.Read(text).DefensivePositioning)throw new Exception("Defensive positioning setting must persist.");
+                settings.healthPotionEnabled.Checked=true;settings.healthPotionBelow.Value=64;settings.recoveryPriority.SelectedIndex=1;
+                var healthEdited=HuntSettings.Read(text);
+                if(!healthEdited.HealthPotionEnabled||healthEdited.HealthPotionBelow!=64||healthEdited.RecoveryPriority!="health,heal,mana")throw new Exception("Healing potion controls must persist priority and threshold.");
+                before=writes;settings.Reload(text);if(writes!=before||settings.recoveryPriority.SelectedIndex!=1)throw new Exception("Healing potion reload must preserve settings without writes.");
                 settings.Enabled=false;if(quick.Enabled)throw new Exception("Busy settings must disable quick edits.");settings.Enabled=true;
                 settings.Reload("print('unsupported')");if(quick.Enabled)throw new Exception("Unsupported scripts must disable quick settings.");
             }
@@ -501,15 +544,17 @@ namespace LuaActions
             try
             {
                 var s=HuntSettings.Read(text); rounds.Value=s.Rounds; delay.Value=s.DelaySeconds; returnStart.Checked=s.ReturnToStart;
-                focusTarget.Checked=s.FocusTarget;priorityTargetNames.Text=s.PriorityTargetNames ?? "";priorityMinNearby.Value=s.PriorityMinNearby;focusPursuitMaxNearby.Value=s.FocusPursuitMaxNearby;focusPursuitRange.Value=s.FocusPursuitRange;focusPursuitMaxNearby.Enabled=focusPursuitRange.Enabled=s.FocusTarget || !String.IsNullOrWhiteSpace(s.PriorityTargetNames); greetPlayers.Checked=s.GreetPlayers; diagonalWalking.Checked=s.DiagonalWalking; diagonalKiting.Checked=s.DiagonalKiting; kiteTowardLastWaypoint.Checked=s.KiteTowardLastWaypoint; experimentalAdaptive.Checked=s.ExperimentalAdaptive; experimentalKiting.Checked=s.ExperimentalKiting; diagonalKiting.Enabled=kiteTowardLastWaypoint.Enabled=s.ExperimentalKiting; kiteDistance.Value=s.KiteDistance; skinEnabled.Checked=s.SkinEnabled; unrestrictedSkin=s.SkinTargets==null;skinTargets.Text=s.SkinTargets ?? "";
+                focusTarget.Checked=s.FocusTarget;priorityTargetNames.Text=s.PriorityTargetNames ?? "";priorityMinNearby.Value=s.PriorityMinNearby;focusPursuitMaxNearby.Value=s.FocusPursuitMaxNearby;focusPursuitRange.Value=s.FocusPursuitRange;focusPursuitMaxNearby.Enabled=focusPursuitRange.Enabled=s.FocusTarget || !String.IsNullOrWhiteSpace(s.PriorityTargetNames); greetPlayers.Checked=s.GreetPlayers; diagonalWalking.Checked=s.DiagonalWalking; diagonalKiting.Checked=s.DiagonalKiting; kiteTowardLastWaypoint.Checked=s.KiteTowardLastWaypoint; experimentalAdaptive.Checked=s.ExperimentalAdaptive; experimentalKiting.Checked=s.ExperimentalKiting;defensivePositioning.Checked=s.DefensivePositioning; diagonalKiting.Enabled=kiteTowardLastWaypoint.Enabled=s.ExperimentalKiting; kiteDistance.Value=s.KiteDistance; skinEnabled.Checked=s.SkinEnabled; unrestrictedSkin=s.SkinTargets==null;skinTargets.Text=s.SkinTargets ?? "";
                 attackRange.Value=s.AttackRange;
                 lootDistance.Value=s.LootDistance;
                 lootBeforeRoute.Checked=s.LootBeforeRoute;lootBeforeCombat.Checked=s.LootBeforeCombat;
+                movingRightClickLoot.Checked=s.RightClickLootWhileMoving;
                 passableShortcuts.Checked=s.PassableShortcuts;
                 escapePortalMonsters.Checked=s.EscapePortalMonsters;escapeForeignMonsters.Checked=s.EscapeForeignMonsters;safeMonsterNames.Text=s.SafeMonsterNames ?? "";safeMonsterNames.Enabled=s.EscapeForeignMonsters;
                 lightEnabled.Checked=s.LightEnabled; lightOnlyWhenNoMonsters.Checked=s.LightOnlyWhenNoMonsters; lightKey.Text=s.LightKey; lightMana.Value=s.LightMana; lightSeconds.Value=s.LightSeconds;
                 healingEnabled.Checked=s.HealingEnabled; healingKey.Text=s.HealingKey; healingPercent.Value=s.HealingPercent; healingSeconds.Value=s.HealingSeconds;
                 healingMode.SelectedIndex=s.HealingMode=="hybrid" ? 2 : s.HealingMode=="rune" ? 1 : 0; healingKey.Enabled=healingMode.SelectedIndex!=1; rune=s.Rune; healingManaAbove.Value=s.HealingManaAbove;
+                healthPotionEnabled.Checked=s.HealthPotionEnabled;healthPotionKey.Text=s.HealthPotionKey;healthPotionBelow.Value=s.HealthPotionBelow;healthPotionSeconds.Value=s.HealthPotionSeconds;healthPotionKey.Enabled=healthPotionBelow.Enabled=healthPotionSeconds.Enabled=s.HealthPotionEnabled;recoveryPriority.SelectedIndex=Array.IndexOf(HuntSettings.RecoveryOrders,s.RecoveryPriority);
                 manaPotionEnabled.Checked=s.ManaPotionEnabled;manaPotionKey.Text=s.ManaPotionKey;manaPotionBelow.Value=s.ManaPotionBelow;manaPotionSeconds.Value=s.ManaPotionSeconds;manaPotionKey.Enabled=manaPotionBelow.Enabled=manaPotionSeconds.Enabled=s.ManaPotionEnabled;
                 foodEnabled.Checked=s.FoodEnabled;foodFromCorpses.Checked=s.FoodFromCorpses;foodName.Text=s.FoodName;foodSeconds.Value=s.FoodSeconds;foodName.Enabled=foodSeconds.Enabled=foodFromCorpses.Enabled=s.FoodEnabled;
                 runeStatus.Text=rune==null ? "Noch keine Rune kalibriert." : rune.Dynamic ? "Rune: Item "+rune.RuneItemId+" in "+rune.RuneContainerName+", Platz "+(rune.RuneSlot+1)+" (automatisch verfolgt)" : "Rune ("+rune.RuneX+","+rune.RuneY+") -> Charakter ("+rune.SelfX+","+rune.SelfY+")";
@@ -535,10 +580,12 @@ namespace LuaActions
                 settings.AttackRange=(int)attackRange.Value;
                 settings.LootDistance=(int)lootDistance.Value;
                 settings.LootBeforeRoute=lootBeforeRoute.Checked;settings.LootBeforeCombat=lootBeforeCombat.Checked;
+                settings.RightClickLootWhileMoving=movingRightClickLoot.Checked;
                 settings.PassableShortcuts=passableShortcuts.Checked;
                 settings.EscapePortalMonsters=escapePortalMonsters.Checked;settings.EscapeForeignMonsters=escapeForeignMonsters.Checked;settings.SafeMonsterNames=safeMonsterNames.Text.Trim();
-                settings.FocusTarget=focusTarget.Checked;settings.PriorityTargetNames=priorityTargetNames.Text.Trim();settings.PriorityMinNearby=(int)priorityMinNearby.Value;settings.FocusPursuitMaxNearby=(int)focusPursuitMaxNearby.Value;settings.FocusPursuitRange=(int)focusPursuitRange.Value; settings.GreetPlayers=greetPlayers.Checked; settings.DiagonalWalking=diagonalWalking.Checked; settings.DiagonalKiting=diagonalKiting.Checked; settings.KiteTowardLastWaypoint=kiteTowardLastWaypoint.Checked; settings.ExperimentalAdaptive=experimentalAdaptive.Checked; settings.ExperimentalKiting=experimentalKiting.Checked; settings.KiteDistance=(int)kiteDistance.Value; settings.SkinEnabled=skinEnabled.Checked; settings.SkinTargets=unrestrictedSkin && String.IsNullOrWhiteSpace(skinTargets.Text) ? null : skinTargets.Text.Trim();
+                settings.FocusTarget=focusTarget.Checked;settings.PriorityTargetNames=priorityTargetNames.Text.Trim();settings.PriorityMinNearby=(int)priorityMinNearby.Value;settings.FocusPursuitMaxNearby=(int)focusPursuitMaxNearby.Value;settings.FocusPursuitRange=(int)focusPursuitRange.Value; settings.GreetPlayers=greetPlayers.Checked; settings.DiagonalWalking=diagonalWalking.Checked; settings.DiagonalKiting=diagonalKiting.Checked; settings.KiteTowardLastWaypoint=kiteTowardLastWaypoint.Checked; settings.ExperimentalAdaptive=experimentalAdaptive.Checked; settings.ExperimentalKiting=experimentalKiting.Checked;settings.DefensivePositioning=defensivePositioning.Checked; settings.KiteDistance=(int)kiteDistance.Value; settings.SkinEnabled=skinEnabled.Checked; settings.SkinTargets=unrestrictedSkin && String.IsNullOrWhiteSpace(skinTargets.Text) ? null : skinTargets.Text.Trim();
                 settings.HealingMode=healingMode.SelectedIndex==2 ? "hybrid" : healingMode.SelectedIndex==1 ? "rune" : "key"; settings.Rune=rune; settings.HealingManaAbove=(int)healingManaAbove.Value;
+                settings.HealthPotionEnabled=healthPotionEnabled.Checked;settings.HealthPotionKey=healthPotionKey.Text;settings.HealthPotionBelow=(int)healthPotionBelow.Value;settings.HealthPotionSeconds=healthPotionSeconds.Value;settings.RecoveryPriority=HuntSettings.RecoveryOrders[Math.Max(0,recoveryPriority.SelectedIndex)];
                 settings.ManaPotionEnabled=manaPotionEnabled.Checked;settings.ManaPotionKey=manaPotionKey.Text;settings.ManaPotionBelow=(int)manaPotionBelow.Value;settings.ManaPotionSeconds=manaPotionSeconds.Value;
                 settings.FoodEnabled=foodEnabled.Checked;settings.FoodName=foodName.Text;settings.FoodSeconds=foodSeconds.Value;settings.FoodFromCorpses=foodFromCorpses.Checked;
                 string next=settings.Write(source()); if (next!=source()) update(next);

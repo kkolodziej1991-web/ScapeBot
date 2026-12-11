@@ -44,7 +44,7 @@ namespace LuaActions
         public string WidgetId;
         public ContainerSnapshot Container;
         public Rectangle Bounds,ContentBounds,CloseBounds,BackBounds;
-        public bool IdentityMatched;
+        public bool IdentityMatched,HeaderIdentityMatched;
         public bool Transient;
         public bool CloseUnobstructed,BackUnobstructed;
         public string Status;
@@ -246,11 +246,13 @@ namespace LuaActions
                 var w=matches[0];window.Bounds=w.Bounds;window.WidgetId=w.Id;
                 window.Transient=w.Id!=null && w.Id.StartsWith("transientContainer",StringComparison.Ordinal);
                 var icon=w.Child("containerItemWidget");var panel=w.Child("contentsPanel");
-                if(!Identity(icon,c.ItemInstance,c.ItemId) || panel==null || !panel.Visible){window.Status="Containerobjekt und UI passen nicht zusammen / eingeklappt";continue;}
-                window.ContentBounds=Rectangle.Intersect(panel.PaddingBounds,Rectangle.Intersect(w.Bounds,root.Bounds));
+                if(!Identity(icon,c.ItemInstance,c.ItemId)){window.Status="Containerobjekt und UI passen nicht zusammen / eingeklappt";continue;}
+                window.HeaderIdentityMatched=true;
                 var close=w.Child("closeButton");var back=w.Child("upButton");
                 if(close!=null && close.Visible){window.CloseBounds=close.Bounds;window.CloseUnobstructed=close.Enabled && root.Hit(new Point(close.Bounds.X+close.Bounds.Width/2,close.Bounds.Y+close.Bounds.Height/2))==close;}
                 if(back!=null && back.Visible){window.BackBounds=back.Bounds;window.BackUnobstructed=back.Enabled && root.Hit(new Point(back.Bounds.X+back.Bounds.Width/2,back.Bounds.Y+back.Bounds.Height/2))==back;}
+                if(panel==null || !panel.Visible){window.Status="Container contents panel is collapsed or hidden";continue;}
+                window.ContentBounds=Rectangle.Intersect(panel.PaddingBounds,Rectangle.Intersect(w.Bounds,root.Bounds));
                 var used=new HashSet<int>();bool all=true;int visible=0;
                 for(int i=0;i<c.Capacity;i++) {
                     var widget=panel.Child("item"+i);var slot=new ContainerUiSlot {Slot=i};window.Slots.Add(slot);

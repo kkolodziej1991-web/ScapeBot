@@ -85,6 +85,7 @@ bot.log('Combat plus loot fixture: median='..samples[15]..' ms; p95='..samples[2
             public uint TargetId = 17;
             public bool MissingCorpse;
             public bool Covered;
+            public bool SelfOnCorpse;
             public bool SmallBody;
             public bool Stacked;
             public bool CorpseOnTop, OtherOnTop;
@@ -102,7 +103,7 @@ bot.log('Combat plus loot fixture: median='..samples[15]..' ms; p95='..samples[2
             public ClientInfo Info { get { return new ClientInfo(); } }
             public PlayerSnapshot Player() { if(OnPlayerRead!=null) OnPlayerRead();return new PlayerSnapshot { Name = "Fixture", X = X, Y = Y, Z = Z, Health = Health, MaxHealth = 245, Mana=Mana, Walking=Walking }; }
             public string ReadValue(long a, string t) { throw new NotSupportedException(); }
-            public WorldSnapshot World() { if(WorldFailures>0) {WorldFailures--;throw new InvalidOperationException("Creature collection changed.");}return new WorldSnapshot { Player = Player(), TargetId = TargetId, Creatures = NoCreatures ? new CreatureSnapshot[0] : new[] { new CreatureSnapshot { Id = 17, Name = "Minotaur", Kind = "monster", X = Covered ? 101 : 102, Y = 100, Z = 7, HealthPercent = 80 } } }; }
+            public WorldSnapshot World() { if(WorldFailures>0) {WorldFailures--;throw new InvalidOperationException("Creature collection changed.");}return new WorldSnapshot { Player = Player(), TargetId = TargetId, Creatures = SelfOnCorpse ? new[]{new CreatureSnapshot {Id=99,Name="Fixture",Kind="self",X=X,Y=Y,Z=Z,HealthPercent=100}} : NoCreatures ? new CreatureSnapshot[0] : new[] { new CreatureSnapshot { Id = 17, Name = "Minotaur", Kind = "monster", X = Covered ? 101 : 102, Y = 100, Z = 7, HealthPercent = 80 } } }; }
             public TileSnapshot Tile(int x, int y, int z) {
                 TileReads++;
                 if(OnTileRead!=null)OnTileRead();
@@ -312,6 +313,7 @@ bot.log('Combat plus loot fixture: median='..samples[15]..' ms; p95='..samples[2
         }
         public static void Run(string root)
         {
+            new Runner(new DataOnlySink(),Console.WriteLine,new CaveConfig(),null,Runner.LoadHuntLibrary(root)).Run(File.ReadAllText(Path.Combine(root,"tests","cover-detour.lua")),CancellationToken.None);
             FastSelectionTests();
             ExactSelectionTests(root);
             PendingSelectionTests(root);
@@ -535,6 +537,15 @@ bot.log('PASS: native movement feedback reaches Lua once; map-guarded inputs and
             if (String.Join("|", window.Actions.ToArray()) != "right:432,300") throw new Exception("Loot right-click incorrect or cancelled combat.");
             Console.WriteLine("PASS: loot right-click uses the corpse position without cancelling combat");
             if(window.LootClicks!=1) throw new Exception("Loot-only click dispatch affected skin input or was bypassed.");
+            var underfootWindow=new WindowSink();var underfootClient=new Fake {X=101,TargetId=0,SelfOnCorpse=true};
+            var underfootRunner=new Runner(underfootWindow,delegate{},new CaveConfig(),underfootClient);
+            underfootRunner.Run(loot,CancellationToken.None);
+            if(String.Join("|",underfootWindow.Actions.ToArray())!="right:400,300")throw new Exception("Underfoot loot did not project to the verified player tile.");
+            underfootWindow.Actions.Clear();underfootRunner.Run(skin,CancellationToken.None);
+            if(underfootWindow.Actions.Count!=0)throw new Exception("Underfoot loot change enabled a skin click on the player.");
+            underfootClient.SelfOnCorpse=false;underfootClient.Covered=true;underfootRunner.Run(loot,CancellationToken.None);
+            if(underfootWindow.Actions.Count!=0)throw new Exception("Underfoot loot ignored a living creature sharing the player tile.");
+            Console.WriteLine("PASS: underfoot loot ignores only the actual self creature while skin and other-creature cover remain blocked");
             window.Actions.Clear();
             var lootPause=new PauseSession(delegate {return true;},delegate {return false;},delegate{});
             new Runner(new PausableSink(window,lootPause),delegate{},new CaveConfig(),client).Run(loot,CancellationToken.None);

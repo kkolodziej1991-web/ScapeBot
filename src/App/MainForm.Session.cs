@@ -91,6 +91,7 @@ namespace LuaActions { public sealed partial class MainForm {
                 first.RestoreSavedTab(new SavedSession {Tab=1});if(first.tabs.SelectedTab!=first.settingsTab)throw new Exception("Legacy hunt tab migration must remain stable.");
                 first.RestoreSavedTab(new SavedSession {TabKey="home"});if(first.tabs.SelectedTab!=first.homeTab)throw new Exception("Home tab key must restore.");
                 first.RestoreSavedTab(new SavedSession {TabKey="performance"});if(first.tabs.SelectedTab!=first.performanceTab)throw new Exception("Performance tab key must restore.");
+                first.RestoreSavedTab(new SavedSession {TabKey="trade"});if(first.tabs.SelectedTab!=first.tradeMacros.Parent||first.CurrentTabKey()!="trade"||first.tradeMacros.Active)throw new Exception("Trade tab must restore without activating input.");
                 if(first.profilerPanel.MeasurementEnabled)throw new Exception("New sessions must default profiling off.");first.profilerPanel.MeasurementEnabled=true;
                 first.editor.Text=draft; first.nativeData.Checked=false;first.virtualClicks.Checked=true;first.virtualLootSpeed.SelectedIndex=2;first.SetRecorderMode(1); first.tabs.SelectedIndex=2;
                 first.routePanel.StairDirection=3; first.routePanel.InsertionMode=2;

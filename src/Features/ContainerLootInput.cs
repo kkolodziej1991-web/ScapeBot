@@ -33,10 +33,10 @@ namespace LuaActions {
             this.emptyBackpackDrop=emptyBackpackDrop;
             this.groundInsert=groundInsert;
         }
-        internal static ContainerUiWindow Window(ContainerUiSnapshot snapshot,ContainerSnapshot expected,bool contentsMayChange=false) {
+        internal static ContainerUiWindow Window(ContainerUiSnapshot snapshot,ContainerSnapshot expected,bool contentsMayChange=false,bool headerOnly=false) {
             if(expected==null)throw new InvalidOperationException("Loot-Test: Container fehlt.");
             foreach(var w in snapshot.Windows)if(w.Container.Id==expected.Id) {
-                if(!w.IdentityMatched)
+                if(!w.IdentityMatched&&!(headerOnly&&w.HeaderIdentityMatched))
                     throw new InvalidOperationException("Loot: Window "+expected.Id+" ("+expected.Name+") is assigned but not visible or clickable: "+w.Status+". Expand it in the client or switch to the active sidebar.");
                 var current=w.Container;
                 bool sameRoot=!String.IsNullOrEmpty(expected.Instance)&&!String.IsNullOrEmpty(expected.ItemInstance)&&expected.Instance==current.Instance&&expected.ItemInstance==current.ItemInstance&&expected.ItemId==current.ItemId&&expected.Name==current.Name&&expected.FirstIndex==current.FirstIndex&&expected.HasPages==current.HasPages&&expected.Capacity==current.Capacity;

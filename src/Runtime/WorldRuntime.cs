@@ -47,6 +47,7 @@ namespace LuaActions
         bool failedStepTimeout;
         long failedStepSequence;
         long movementTimeoutReportAt;
+        long movingLootReadyAt;
         bool SettlePassLoot(CancellationToken token)
         {
             sink.Check(); token.ThrowIfCancellationRequested();
@@ -56,7 +57,7 @@ namespace LuaActions
             while(true) {
                 sink.Check(); token.ThrowIfCancellationRequested();
                 var p=client.Player();
-                if(healing!=null) healing.Check(p,token);
+                CheckVitals(p,token);
                 if(p.X!=origin.X || p.Y!=origin.Y || p.Z!=origin.Z || p.MaxHealth<=0 || p.Health*100/p.MaxHealth<recoveryThreshold || (healing!=null && healing.BlocksMovement)) return false;
                 if(!p.Walking) return true;
                 if(timer.ElapsedMilliseconds>=500) return false;
@@ -166,9 +167,9 @@ namespace LuaActions
                 var stepper = worldStepper ?? (worldStepper=new PositionStepper(client,sink,delegate {return worldClock.ElapsedMilliseconds;},delegate(int ms,CancellationToken ct){ActionWaitScope.Wait(ms,ct,"movement acknowledgement / walking settlement");}));
                 stepper.HealthCheck=null;stepper.RecoveryPending=null;
                 if(ResponsePacing!=null&&ResponsePacing.Enabled){stepper.ResponseObserved=delegate(long elapsed,bool success){ResponsePacing.Record("Movement",elapsed,success);};stepper.PollInterval=delegate{return ResponsePacing.MovementPollMs;};}
-                if(healing!=null || manaPotion!=null)stepper.HealthCheck=CheckVitals;
-                if (healing != null) {
-                    stepper.RecoveryPending=delegate(PlayerSnapshot p) { return healing.WaitingForRecovery(p,Number(args,3,1,100)); };
+                if(healing!=null || healthPotion!=null || manaPotion!=null)stepper.HealthCheck=CheckVitals;
+                if (healing != null || healthPotion!=null) {
+                    stepper.RecoveryPending=delegate(PlayerSnapshot p) { return RecoveryPending(p,Number(args,3,1,100)); };
                 }
                 string direction=Text(args,2);
                 bool stairs=args.Get(4).Type==DataType.Boolean && args.Get(4).Boolean;
@@ -179,7 +180,7 @@ namespace LuaActions
                 if (direction=="F2") {
                     if (!stairs || expected==null) throw new InvalidOperationException("F2 requires a planned floor transition.");
                     sink.Check(); var p=client.Player();
-                    if (healing!=null) healing.Check(p,token);
+                    CheckVitals(p,token);
                     if (p.Walking || p.X!=expected.X || p.Y!=expected.Y || p.Z!=expected.Z || p.MaxHealth<=0 || p.Health*100/p.MaxHealth<Number(args,3,1,100) || (healing!=null && healing.BlocksSpells)) return DynValue.False;
                     sink.Key("F2",15,token); return DynValue.True;
                 }
@@ -349,6 +350,8 @@ namespace LuaActions
             bool specialOnlyLoot=lootOptions!=null && !lootOptions.Enabled && lootOptions.SpecialLootWhenGoldOnly && specialCorpse;
             bool onPass=action=="loot" && args.Get(4).Type==DataType.Boolean && args.Get(4).Boolean;
             int passGap=onPass ? Number(args,5,1,6) : 0;
+            bool movingRightClick=onPass&&args.Get(9).Type==DataType.Boolean&&args.Get(9).Boolean;
+            if(movingRightClick&&(lootOptions==null||!lootOptions.Enabled)&&!specialOnlyLoot)return MovingCorpseRightClick(args,data,map,token,passGap);
             if(onPass && ((lootOptions!=null && lootOptions.Enabled) || !SettlePassLoot(token))) return DynValue.False;
             if(action=="loot" && lootOptions!=null && (lootOptions.Enabled || specialOnlyLoot)) {
                 if(selectiveLoot!=null && selectiveLoot.ActiveKey!="" && worldClock.ElapsedMilliseconds<corpseInputReadyAt)return DynValue.NewString("pending");
@@ -374,7 +377,7 @@ namespace LuaActions
                 Func<bool> valid=delegate {
                     sink.Check();token.ThrowIfCancellationRequested();var p=client.Player();
                     if(p.Walking)return CorpseDeferred(c,"player is still walking");
-                    if(p.Z!=z || Math.Max(Math.Abs(p.X-x),Math.Abs(p.Y-y))!=1)return CorpseDeferred(c,"corpse is no longer adjacent on the same floor");
+                    if(p.Z!=z || Math.Max(Math.Abs(p.X-x),Math.Abs(p.Y-y))>1)return CorpseDeferred(c,"corpse is no longer in loot range on the same floor");
                     if(p.MaxHealth<=0 || p.Health*100/p.MaxHealth<recoveryThreshold || (healing!=null && healing.BlocksMovement))return CorpseDeferred(c,"healing or HP recovery has priority");
                     var tile=map.Tile(x,y,z);
                     bool ground=AccessibleCorpse(tile,id,instance.String,false);
@@ -385,7 +388,7 @@ namespace LuaActions
                     if(!ground && selectiveLoot!=null && selectiveLoot.HasOpenedSource)ground=AccessibleCorpseType(tile,id);
                     var liveWorld=data.World();
                     if(!ground)return CorpseDeferred(c,"corpse identity or exposed top item changed");
-                    if(CorpseCovered(liveWorld,x,y,z))return CorpseDeferred(c,"a creature covers the corpse tile");
+                    if(CorpseCovered(liveWorld,x,y,z,true))return CorpseDeferred(c,"a creature covers the corpse tile");
                     if(GameplayCorpseThreat(liveWorld,c))return CorpseDeferred(c,"a nearby threat blocks the corpse interaction");
                     Set(c,"nativeBlockReason","");return true;
                 };
@@ -426,12 +429,13 @@ namespace LuaActions
                 if(healing!=null && healing.BlocksMovement)return DynValue.NewBoolean(CorpseDeferred(corpse,"healing has priority"));
                 if(player.Walking)return DynValue.NewBoolean(CorpseDeferred(corpse,"player is still walking"));
                 if(player.Z!=z || Math.Max(Math.Abs(player.X-x),Math.Abs(player.Y-y))>1)return DynValue.NewBoolean(CorpseDeferred(corpse,"corpse is no longer in gesture range on the same floor"));
+                if(skin&&player.X==x&&player.Y==y)return DynValue.NewBoolean(CorpseDeferred(corpse,"skin tool cannot target the player's own tile"));
                 // The movement flag must be settled; recheck position immediately
                 // before projecting instead of sleeping after every corpse action.
                 var settled = client.Player();
                 if (settled.Walking || player.X != settled.X || player.Y != settled.Y || player.Z != settled.Z) return DynValue.NewBoolean(CorpseDeferred(corpse,"player position changed before corpse projection"));
                 if(!AccessibleCorpse(map.Tile(x,y,z),id,instance.String,action=="lootStack"))return DynValue.NewBoolean(CorpseDeferred(corpse,"corpse identity or exposed top item changed"));
-                if(CorpseCovered(data.World(),x,y,z))return DynValue.NewBoolean(CorpseDeferred(corpse,"a creature covers the corpse tile"));
+                if(CorpseCovered(data.World(),x,y,z,!skin))return DynValue.NewBoolean(CorpseDeferred(corpse,"a creature covers the corpse tile"));
                 int px = cx + (x - player.X) * step, py = cy + (y - player.Y) * step;
                 if (px < 0 || py < 0 || px >= width || py >= height) throw new InvalidOperationException("Projected corpse lies outside the client.");
                 bool useCursor = false;
@@ -442,7 +446,7 @@ namespace LuaActions
                     if (settled.Walking || player.X != settled.X || player.Y != settled.Y || player.Z != settled.Z) return DynValue.NewBoolean(CorpseDeferred(corpse,"player position changed at the final gesture guard"));
                     if (!AccessibleCorpse(map.Tile(x,y,z),id,instance.String,action=="lootStack")) return DynValue.NewBoolean(CorpseDeferred(corpse,"corpse changed at the final gesture guard"));
                     var finalWorld=data.World();
-                    if(CorpseCovered(finalWorld,x,y,z))return DynValue.NewBoolean(CorpseDeferred(corpse,"a creature covers the corpse at the final gesture guard"));
+                    if(CorpseCovered(finalWorld,x,y,z,!skin))return DynValue.NewBoolean(CorpseDeferred(corpse,"a creature covers the corpse at the final gesture guard"));
                     if(GameplayCorpseThreat(finalWorld,args.Get(2).Table))return DynValue.NewBoolean(CorpseDeferred(corpse,"a nearby threat blocks the final corpse interaction"));
                     if(onPass && (PassLootThreat(finalWorld,settled,passGap) || settled.MaxHealth<=0 || settled.Health*100/settled.MaxHealth<recoveryThreshold))return DynValue.NewBoolean(CorpseDeferred(corpse,"pass-loot distance or HP guard rejected the interaction"));
                     var lootClick=sink as ILootClickSink;
@@ -480,12 +484,13 @@ namespace LuaActions
             Set(state,"corpseInputReadyInMs",Math.Max(0,corpseInputReadyAt-worldClock.ElapsedMilliseconds));
             Set(state,"lootPollMs",VirtualLootTiming.Poll(CurrentLootSpeed));
             Set(state,"preciseTargeting",PreciseTargeting);
-            Set(state,"healingEnabled",healing!=null);
+            Set(state,"healingEnabled",healing!=null||healthPotion!=null);
+            if(DefensivePositioning!=null)Set(state,"defensivePositioning",DefensivePositioning());
             if (kiteDistance!=null) Set(state,"kiteDistance",Math.Max(2,Math.Min(6,kiteDistance())));
             CheckVitals(p,token);
             Set(state, "healingBlocksSpells", healing != null && healing.BlocksSpells);
             Set(state, "healingBlocksMovement", healing != null && healing.BlocksMovement);
-            Set(state, "healingRecoveryPending", healing != null && healing.WaitingForRecovery(p,recoveryThreshold));
+            Set(state, "healingRecoveryPending", RecoveryPending(p,recoveryThreshold));
             Set(playerTable, "name", p.Name); Set(playerTable, "health", p.Health); Set(playerTable, "maxHealth", p.MaxHealth);
             Set(playerTable, "mana", p.Mana); Set(playerTable, "maxMana", p.MaxMana);
             Set(playerTable, "walking", p.Walking);
@@ -528,7 +533,7 @@ namespace LuaActions
             p.Health=check.Health;p.MaxHealth=check.MaxHealth;p.Mana=check.Mana;p.MaxMana=check.MaxMana;
             Set(playerTable,"health",check.Health);Set(playerTable,"maxHealth",check.MaxHealth);Set(playerTable,"mana",check.Mana);Set(playerTable,"maxMana",check.MaxMana);
             Set(state,"healingBlocksSpells",healing!=null&&healing.BlocksSpells);Set(state,"healingBlocksMovement",healing!=null&&healing.BlocksMovement);
-            Set(state,"healingRecoveryPending",healing!=null&&healing.WaitingForRecovery(check,recoveryThreshold));
+            Set(state,"healingRecoveryPending",RecoveryPending(check,recoveryThreshold));
             Set(state,"observedAtMs",worldClock.ElapsedMilliseconds);Set(state,"observationSpanMs",worldClock.ElapsedMilliseconds-observationStarted);
             plannedPosition=p;
             if(failedStepFrom!=null) {
@@ -561,10 +566,11 @@ namespace LuaActions
             throw new InvalidOperationException("World/map read failed after three attempts: " +
                 (readError == null ? "player kept moving during map reads" : readError.Message), readError);
         }
-        static bool CorpseCovered(WorldSnapshot world, int x, int y, int z)
+        static bool CorpseCovered(WorldSnapshot world, int x, int y, int z,bool allowSelf=false)
         {
             foreach (var c in world.Creatures)
-                if (!c.Removed && c.HealthPercent > 0 && c.X == x && c.Y == y && c.Z == z) return true;
+                if (!c.Removed && c.HealthPercent > 0 && c.X == x && c.Y == y && c.Z == z &&
+                    !(allowSelf&&c.Kind=="self"&&c.X==world.Player.X&&c.Y==world.Player.Y&&c.Z==world.Player.Z)) return true;
             return false;
         }
         internal static bool GameplayCorpseThreat(WorldSnapshot world,Table corpse){if(corpse==null)return false;var value=corpse.Get("monsterRadius");if(value.Type!=DataType.Number)return false;int radius=(int)value.Number;if(radius<0||radius>8)throw new ArgumentException("Invalid stationary looter monster radius.");if(radius==0)return false;foreach(var creature in world.Creatures)if(creature.Kind=="monster"&&!creature.Removed&&creature.HealthPercent>0&&creature.Z==world.Player.Z&&Math.Max(Math.Abs(creature.X-world.Player.X),Math.Abs(creature.Y-world.Player.Y))<=radius)return true;return false;}

@@ -23,6 +23,7 @@ namespace LuaActions
     {
         internal LooterControl LooterControl {get;set;}
         internal Action<CancellationToken> AuxiliaryAction {get;set;}
+        internal bool AuxiliaryInventoryAllowed {get{return (pause==null||!pause.Requested)&&(selectiveLoot==null||String.IsNullOrEmpty(selectiveLoot.ActiveKey))&&(healing==null||!healing.BlocksMovement&&!healing.BlocksSpells)&&worldClock.ElapsedMilliseconds>=corpseInputReadyAt;}}
 
         readonly IActionSink sink;
         readonly Action<string> log;
@@ -30,6 +31,7 @@ namespace LuaActions
         readonly IClientData client;
         readonly string huntLibrary;
         readonly Func<bool> skinEnabled;
+        public Func<bool> DefensivePositioning {get;set;}
         readonly Func<int> kiteDistance;
         readonly Action<DebugMapFrame> debugMap;
         readonly LootOptions lootOptions;
@@ -64,19 +66,30 @@ namespace LuaActions
         bool debugFailureLogged;
         bool dragBlockedLogged;
         HealingController healing;
-        ManaPotionController manaPotion;
+        ManaPotionController manaPotion,healthPotion;
+        string[] recoveryOrder={"heal","health","mana"};
+        bool configuringRecovery;
+        long nextPotionUse;
+        bool RecoveryPending(PlayerSnapshot p,int threshold){return (healing!=null||healthPotion!=null)&&p.Health>0&&p.MaxHealth>0&&p.Health*100/p.MaxHealth<threshold;}
         FoodController food;
         RuneHealingSettings protectedRune;
         int recoveryThreshold=40;
         readonly PauseSession pause;
         ActionWaitScope actionTimer;
         void CheckVitals(CancellationToken token) { CheckVitals(null,token); }
-        void CheckVitals(PlayerSnapshot snapshot, CancellationToken token) {
+        void CheckVitals(PlayerSnapshot snapshot, CancellationToken token) {CheckVitals(snapshot,token,true);}
+        void CheckVitals(PlayerSnapshot snapshot,CancellationToken token,bool includeMana) {
             using(Measure("Healing","vitals / automatic healing")) {
-            if(pause!=null && pause.Requested)return;
+            if(configuringRecovery || pause!=null && pause.Requested)return;
             if(snapshot!=null)PlayerSafety.RequireAlive(snapshot);
-            if(healing!=null)healing.Check(snapshot,token);
-            if(manaPotion!=null)manaPotion.Check(snapshot,token);
+            bool healed=false;
+            foreach(var method in recoveryOrder) {
+                if(method=="heal"){if(healing!=null){int before=healing.Uses;healing.Check(snapshot,token,!healed);healed|=healing.Uses!=before;}continue;}
+                if(method=="health"&&healed)continue;
+                if(method=="mana"&&(!includeMana||healed&&healthPotion!=null))continue;
+                var potion=method=="health"?healthPotion:manaPotion;
+                if(potion!=null&&worldClock.ElapsedMilliseconds>=nextPotionUse&&potion.Check(snapshot,token)){nextPotionUse=worldClock.ElapsedMilliseconds+potion.Interval;if(method=="health")healed=true;}
+            }
             }
         }
         public Runner(IActionSink sink, Action<string> log) {
@@ -124,7 +137,7 @@ function World.debug(w,s,p,a,now) return yield({'debugMap',w,s,p,a,now}) end
 function World.tile(x, y, z) return yield({'tile', x, y, z}) end
 function World.now() return yield({'now'}) end
 function World.skin(corpse, view, key) return yield({'skin', corpse, view, key or '1'}) end
-function World.loot(corpse, view, onPass, gap, foodNames, eatFood, foodInterval) return yield({'loot', corpse, view, onPass, gap, foodNames or '', eatFood or false, foodInterval or 60000}) end
+function World.loot(corpse, view, onPass, gap, foodNames, eatFood, foodInterval, movingRightClick) return yield({'loot', corpse, view, onPass, gap, foodNames or '', eatFood or false, foodInterval or 60000, movingRightClick or false}) end
 function World.lootStack(corpse, view) return yield({'lootStack', corpse, view}) end
 function World.moveCorpse(corpse, view, destination) return yield({'moveCorpse', corpse, view, destination}) end
 function World.step(key, minHealthPercent, stairs, explicitRouteDiagonal, emergencyLava) return yield({'step', key, minHealthPercent or 40, stairs or false, explicitRouteDiagonal or false, emergencyLava or false}) end
@@ -133,6 +146,8 @@ function World.ropeUp(itemId, minHealthPercent) return yield({'ropeUp', itemId, 
 function World.healing(enabled, key, threshold, cooldown, stopThreshold) return yield({'healing', enabled, key or '2', threshold or 50, cooldown or 1000, stopThreshold or 40}) end
 function World.runeHealing(enabled, rune, threshold, cooldown, stopThreshold, key, manaAbove) return yield({'runeHealing', enabled, rune, threshold or 50, cooldown or 1000, stopThreshold or 40, key, manaAbove}) end
 function World.food(enabled, itemName, interval, allowed) return yield({'food', enabled, itemName or 'brown mushroom', interval or 60000, allowed or false}) end
+function World.recoverySetup(enabled) return yield({'recoverySetup',enabled}) end
+function World.healthPotion(enabled,key,belowPercent,interval,priority) return yield({'healthPotion',enabled,key or 'F4',belowPercent or 60,interval or 1000,priority or 'heal,health,mana'}) end
 function World.manaPotion(enabled, key, belowMana, interval) return yield({'manaPotion', enabled, key or 'F3', belowMana or 200, interval or 1000}) end
 function World.cast(key, targetId, range) return yield({'cast', key, targetId, range}) end
 function World.selectTarget(creature, view, range) return yield({'selectTarget', creature, view, range or 0}) end
@@ -180,7 +195,7 @@ print = bot.log
                 case "step":case "rightClickPlayer":case "ropeUp":case "walkTo":return "Movement";
                 case "selectTarget":case "acquireTarget":case "cast":return "Targeting";
                 case "loot":case "lootStack":case "skin":case "moveCorpse":case "sortLoot":case "cancelLoot":case "gameplayLootReady":return "Loot";
-                case "healing":case "runeHealing":case "manaPotion":case "food":return "Healing";
+                case "healing":case "runeHealing":case "healthPotion":case "manaPotion":case "food":return "Healing";
                 case "wait":case "combatWait":return "Wait";
                 case "debugMap":case "log":return "Diagnostics";
                 case "checkpoint":case "now":return null;
@@ -202,7 +217,7 @@ print = bot.log
             var priorProfiler=ActionWaitScope.Profiler;ActionWaitScope.Profiler=Profiler;
             healing = null;
             lootSorter = null;
-            manaPotion = null;
+            manaPotion = null;healthPotion=null;nextPotionUse=0;recoveryOrder=new[]{"heal","health","mana"};configuringRecovery=false;
             food = null;
             protectedRune=null;
             selectiveLoot=null;
@@ -212,6 +227,7 @@ print = bot.log
             else {pendingTargetSelection.ResponseObserved=null;pendingTargetSelection.InitialWait=null;}
             worldStepper=null;
             corpseInputReadyAt=0;
+            movingLootReadyAt=0;
             lastCombatObservation=null;
             movementTimeoutReportAt=0;
             failedStepFrom=null;
@@ -229,7 +245,7 @@ print = bot.log
             finally {
                 ActionWaitScope.Profiler=priorProfiler;
                 if(actionTimer!=null) {actionTimer.Dispose();actionTimer=null;}
-                healing = null; manaPotion=null; food=null; selectiveLoot=null; if(adaptiveStore!=null) adaptiveStore.Save();
+                healing = null; manaPotion=null;healthPotion=null; food=null; selectiveLoot=null; if(adaptiveStore!=null) adaptiveStore.Save();
             }
         }
         void RunCore(string source, CancellationToken token)
@@ -237,11 +253,24 @@ print = bot.log
             Validate(source);
             var script = CreateScript();
             string luaPhase="Lua coroutine / hunt planning";IDisposable luaMeasurement=null;
+            PlanningProfileTrace planningTrace=null;
+            if(Profiler!=null){
+                script.Globals.Set("__profilePlanBegin",DynValue.NewCallback((ctx,args)=>{
+                    planningTrace=Profiler.BeginPlanning(luaPhase,(int)args[0].Number,(int)args[1].Number,(int)args[2].Number,(int)args[3].Number,(int)args[4].Number,(int)args[5].Number);return DynValue.Nil;
+                }));
+                script.Globals.Set("__profilePlanEnd",DynValue.NewCallback((ctx,args)=>{
+                    var trace=planningTrace;planningTrace=null;
+                    if(trace!=null){trace.HistoryWork((int)args[8].Number,(int)args[9].Number);trace.Complete(args[0].String,args[1].String,(int)args[2].Number,(int)args[3].Number,(int)args[4].Number,(int)args[5].Number,(int)args[6].Number,(int)args[7].Number);}
+                    return DynValue.Nil;
+                }));
+            }
             if(Profiler!=null)script.Globals.Set("__profilePhase",DynValue.NewCallback((ctx,args)=>{
                 string previous=luaPhase;
+                string next=args[0].Type==DataType.String?args[0].String:"Lua coroutine / hunt planning";
+                if(next.Length>160)next=next.Substring(0,160);
+                if(planningTrace!=null)planningTrace.ChangePhase(next);
                 if(luaMeasurement!=null){luaMeasurement.Dispose();luaMeasurement=null;}
-                luaPhase=args[0].Type==DataType.String?args[0].String:"Lua coroutine / hunt planning";
-                if(luaPhase.Length>160)luaPhase=luaPhase.Substring(0,160);
+                luaPhase=next;
                 luaMeasurement=Measure("Lua",luaPhase);return DynValue.NewString(previous);
             }));
             long nextSlowProfile=0;
@@ -269,7 +298,7 @@ if Hunt then
    return a,b,c
   end
  end
- for key,label in pairs({next='Hunt.next / decision bookkeeping',path='Hunt.path / route search',lootStep='Hunt.lootStep / corpse approach search',debugMarkers='Hunt.debugMarkers / map markers'}) do
+ for key,label in pairs({next='Hunt.next / decision bookkeeping',path='Hunt.path / route search',reachableTarget='Hunt.reachableTarget / firing reachability',lootStep='Hunt.lootStep / corpse approach search',debugMarkers='Hunt.debugMarkers / map markers'}) do
   if type(Hunt[key])=='function' then Hunt[key]=measured(label,Hunt[key]) end
  end
 end",null,"runtime profiling hooks");
@@ -288,14 +317,15 @@ end",null,"runtime profiling hooks");
                 script.Globals.Set("__profiling",DynValue.NewBoolean(Profiler!=null&&Profiler.Enabled));
                 if(ThrottleVisualDiagnostics)script.Globals.Set("__visualDue",DynValue.NewBoolean(worldClock.ElapsedMilliseconds>=nextDebugAt));
                 luaMeasurement=Measure("Lua",luaPhase);
+                if(planningTrace!=null)planningTrace.Resume();
                 try {result = reply == null ? routine.Resume() : routine.Resume(reply);}
-                finally{if(luaMeasurement!=null){luaMeasurement.Dispose();luaMeasurement=null;}}
+                finally{if(planningTrace!=null)planningTrace.Suspend();if(luaMeasurement!=null){luaMeasurement.Dispose();luaMeasurement=null;}}
                 reply = null;
                 token.ThrowIfCancellationRequested();
                 if (routine.State == CoroutineState.Dead) break;
                 // Instruction-budget yields are cancellation checkpoints, not action delays.
                 // WaitOne(1) is rounded by the Windows timer and stalled each path search dozens of times.
-                if (result.Type == DataType.YieldRequest) { using(Measure("Other","instruction-budget scheduler yield"))Thread.Yield(); continue; }
+                if (result.Type == DataType.YieldRequest) {if(planningTrace!=null)planningTrace.BudgetYield();using(Measure("Other","instruction-budget scheduler yield"))Thread.Yield(); continue; }
                 if (result.Type != DataType.Table) throw new InvalidOperationException("Ungueltige Lua-Aktion.");
                 var args = result.Table;
                 string action = Text(args, 1);
@@ -315,6 +345,16 @@ end",null,"runtime profiling hooks");
                             delegate {worldClock.Start();if(actionTimer!=null)actionTimer.SetActive(true);});
                         if (resumed) plannedPosition=null;
                         reply=DynValue.NewBoolean(resumed); break;
+                    case "recoverySetup":
+                        if(args.Get(2).Type!=DataType.Boolean)throw new ArgumentException("Invalid recovery setup.");
+                        configuringRecovery=args.Get(2).Boolean;if(!configuringRecovery)CheckVitals(token);break;
+                    case "healthPotion":
+                        if(args.Get(2).Type!=DataType.Boolean)throw new ArgumentException("Health potion enabled must be boolean.");
+                        string recoveryPriority=Text(args,6);
+                        if(Array.IndexOf(HuntSettings.RecoveryOrders,recoveryPriority)<0)throw new ArgumentException("Invalid healing priority.");
+                        recoveryOrder=recoveryPriority.Split(',');healthPotion=null;
+                        if(args.Get(2).Boolean){RequireClient();healthPotion=new ManaPotionController(client,sink,delegate{return worldClock.ElapsedMilliseconds;},log,Text(args,3),Number(args,4,1,100),Number(args,5,250,60000),null,true);}
+                        break;
                     case "manaPotion":
                         if(args.Get(2).Type!=DataType.Boolean)throw new ArgumentException("Mana potion enabled must be boolean.");
                         manaPotion=null;
@@ -322,7 +362,7 @@ end",null,"runtime profiling hooks");
                             RequireClient();
                             manaPotion=new ManaPotionController(client,sink,delegate{return worldClock.ElapsedMilliseconds;},log,
                                 Text(args,3),Number(args,4,1,1000000),Number(args,5,250,60000),
-                                delegate(PlayerSnapshot p,CancellationToken t) {if(healing!=null)healing.Check(p,t);});
+                                delegate(PlayerSnapshot p,CancellationToken t){CheckVitals(p,t,false);},false,delegate{return worldClock.ElapsedMilliseconds>=nextPotionUse;});
                         }
                         break;
                     case "food":
@@ -335,7 +375,7 @@ end",null,"runtime profiling hooks");
                         }
                         // Food is deliberately lower priority than healing. Bypass
                         // the normal 100 ms health cache at this input boundary.
-                        if(healing!=null)healing.Check(client.Player(),token);
+                        CheckVitals(client.Player(),token);
                         bool foodAllowed=args.Get(5).Boolean && (selectiveLoot==null || String.IsNullOrEmpty(selectiveLoot.ActiveKey)) && (healing==null || !healing.BlocksMovement && !healing.BlocksSpells);
                         reply=DynValue.NewBoolean(food.Tick(args.Get(2).Boolean,Text(args,3),Number(args,4,10000,3600000),foodAllowed,token));break;
                     case "huntStop":
@@ -385,7 +425,7 @@ end",null,"runtime profiling hooks");
                         if (greetingStore == null || args.Get(2).Type != DataType.String) { reply=DynValue.False; break; }
                         string greetingName = Text(args,2);
                         var greetingPlayer = client.Player();
-                        if (healing != null) healing.Check(greetingPlayer,token);
+                        CheckVitals(greetingPlayer,token);
                         if (greetingPlayer.Walking || (healing != null && (healing.BlocksMovement || healing.BlocksSpells)) || !greetingStore.TryClaim(greetingPlayer.Name,greetingName)) { reply=DynValue.False; break; }
                         // Tibia opens the chat line with Enter; the greeting is
                         // deliberately fixed to two ordinary letter keys.

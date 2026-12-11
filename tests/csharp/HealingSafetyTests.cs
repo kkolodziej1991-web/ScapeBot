@@ -243,6 +243,13 @@ namespace LuaActions
             Check(!dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None) && dynamicFixture.Events.Count==0 && dynamicFixture.TargetId==17,"rune slot movement during positioning cancels before mouse-down and preserves attack focus");
             dynamicFixture.BeforeClickPress=null;dynamicFixture.Ui.Windows.Add(RuneWindow(8,500));dynamicRune.RuneContainerId=99;
             Check(!dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None) && dynamicFixture.Events.Count==0,"ambiguous matching rune backpacks never produce a click");
+            dynamicFixture.BeforeClickPress=null;dynamicFixture.Ui.Windows.Clear();var replacementWindow=RuneWindow(5,620);dynamicFixture.Ui.Windows.Add(replacementWindow);
+            replacementWindow.Slots[2].ItemId=0;replacementWindow.Slots[0].ItemId=3160;dynamicRune=DynamicRune();dynamicGuard=new RuneGuardSink(dynamicFixture,delegate{return dynamicRune;},delegate{});dynamicFixture.Events.Clear();
+            Check(dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None)&&dynamicRune.RuneSlot==0&&dynamicFixture.Events[0]=="right:635,115","depleted saved rune slot adopts another visible rune in the assigned backpack");
+            dynamicFixture.Events.Clear();replacementWindow.Slots[0].Unobstructed=false;
+            Check(!dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None)&&dynamicFixture.Events.Count==0,"replacement rune must remain unobstructed");
+            replacementWindow.Slots[0].Unobstructed=true;replacementWindow.Slots[0].ItemId=3152;
+            Check(!dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None)&&dynamicFixture.Events.Count==0,"replacement never substitutes a different rune type");
             Console.WriteLine("Healing safety tests passed; fake input only.");
         }
     }

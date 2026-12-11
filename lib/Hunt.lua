@@ -1,5 +1,7 @@
 -- Shared hunting policy. No client offsets, screenshots or Minotaur-specific rules.
 Hunt = {}
+-- Measurement-only counters. Never used to choose an action or cache world data.
+local planningWork
 local CORPSE_POINTER_SETTLE_MS=750
 local portalHazardIds={[24021]=true}
 -- A Nightmare Portal can disappear from the loaded map before its danger has
@@ -28,6 +30,7 @@ end
 function Hunt.validate(p)
     assert(type(p)=='table', 'Hunt profile required')
     assert(p.lootBeforeCombat==nil or type(p.lootBeforeCombat)=='boolean','Loot before combat must be boolean')
+    assert(p.rightClickLootWhileMoving==nil or type(p.rightClickLootWhileMoving)=='boolean','Moving right-click loot must be boolean')
     assert(p.targetMode==nil or p.targetMode=='all' or p.targetMode=='listed', 'targetMode must be all or listed')
     if p.targetMode=='listed' then assert(type(p.targets)=='table' and #p.targets>0, 'Add target names') end
     if p.targets then
@@ -115,6 +118,16 @@ function Hunt.validate(p)
             assert(integer(p.healing.cooldownMs,250,1500), 'Healing cooldown must be 250-1500 ms')
         end
     end
+    assert(p.recoveryPriority==nil or p.recoveryPriority=='heal,health,mana' or p.recoveryPriority=='health,heal,mana','Invalid healing priority')
+    if p.healthPotion then
+        local v=p.healthPotion
+        assert(type(v)=='table' and type(v.enabled)=='boolean','Invalid health potion settings')
+        if v.enabled then
+            spell({enabled=true,key=v.key,mana=0,intervalMs=v.intervalMs or 1000},true)
+            assert(integer(v.belowPercent,1,100),'Health potion threshold must be 1-100 percent')
+            assert(integer(v.intervalMs or 1000,250,60000),'Health potion interval must be 250-60000 ms')
+        end
+    end
     if p.manaPotion then
         local v=p.manaPotion
         assert(type(v)=='table' and type(v.enabled)=='boolean','Invalid mana potion settings')
@@ -145,6 +158,7 @@ function Hunt.validate(p)
         for _,name in ipairs(p.safeMonsterNames) do assert(type(name)=='string' and #name>0 and #name<=80,'Invalid safe monster name') end
     end
     assert(p.experimentalKiting==nil or type(p.experimentalKiting)=='boolean','Experimental kiting must be boolean')
+    assert(p.defensivePositioning==nil or type(p.defensivePositioning)=='boolean','Defensive positioning must be boolean')
     assert(p.kiteTowardLastWaypoint==nil or type(p.kiteTowardLastWaypoint)=='boolean','Route-directed kiting must be boolean')
     assert(p.diagonalWalking==nil or type(p.diagonalWalking)=='boolean','Diagonal walking must be boolean')
     assert(p.diagonalKiting==nil or type(p.diagonalKiting)=='boolean','Diagonal kiting must be boolean')
@@ -181,6 +195,7 @@ local function transitionAction(t,reason)
 end
 function Hunt.configure(profile,settings)
     if settings.lootBeforeCombat~=nil then profile.lootBeforeCombat=settings.lootBeforeCombat end
+    if settings.rightClickLootWhileMoving~=nil then profile.rightClickLootWhileMoving=settings.rightClickLootWhileMoving end
     -- Configured LIVE profiles stay resident on recoverable safety holds;
     -- movement, target and loot failures must never end the session.
     profile.neverAbort=true
@@ -201,7 +216,7 @@ function Hunt.configure(profile,settings)
         end
         if exact then profile.skin.targets={'Minotaur','Minotaur Mage','Minotaur Guard','Minotaur Archer','Dragon'} end
     end
-    for _,key in ipairs({'rounds','roundDelayMs','returnToStart','attackRange','attackSpells','spellBlockedTargets','lightSpell','healing','manaPotion','food','experimentalKiting','kiteTowardLastWaypoint','experimentalAdaptive','diagonalWalking','diagonalKiting','preferDiagonal','focusTarget','focusPursuitMaxNearby','priorityMinNearby','focusPursuitRange','priorityTargets','greetPlayers','kiteDistance','lootDistance','lootBeforeRoute','passableShortcuts','escapeForeignMonsters','escapePortalMonsters','safeMonsterNames'}) do
+    for _,key in ipairs({'rounds','roundDelayMs','returnToStart','attackRange','attackSpells','spellBlockedTargets','lightSpell','healing','healthPotion','recoveryPriority','manaPotion','food','experimentalKiting','defensivePositioning','kiteTowardLastWaypoint','experimentalAdaptive','diagonalWalking','diagonalKiting','preferDiagonal','focusTarget','focusPursuitMaxNearby','priorityMinNearby','focusPursuitRange','priorityTargets','greetPlayers','kiteDistance','lootDistance','lootBeforeRoute','passableShortcuts','escapeForeignMonsters','escapePortalMonsters','safeMonsterNames'}) do
         if settings[key]~=nil then profile[key]=settings[key] end
     end
 end
@@ -398,6 +413,7 @@ local function rememberRoute(context,node,policy)
     end
 end
 function Hunt.path(world, goal, range, acceptable, explore, allowFields, diagonal)
+    if planningWork then planningWork.paths=planningWork.paths+1 end
     local start=world.player
     if distance(start,goal)<=range and (not acceptable or acceptable(start)) then return nil, true, 0 end
     if start.z~=goal.z then return nil, false end
@@ -567,6 +583,7 @@ local function sightChecker(world,target)
         return t and (t.blocksSight==false or (t.blocksSight==nil and t.walkable))
     end
     local function trace(from)
+        if planningWork then planningWork.traces=planningWork.traces+1 end
         if from.z~=target.z then return false end
         local x,y=from.x,from.y
         local dx,dy=target.x-x,target.y-y
@@ -587,6 +604,7 @@ local function sightChecker(world,target)
     end
     local results={}
     local function check(from)
+        if planningWork then planningWork.shots=planningWork.shots+1 end
         local key=cell(from)
         if results[key]==nil then results[key]=trace(from) end
         return results[key]
@@ -594,17 +612,21 @@ local function sightChecker(world,target)
     if world._shotChecks then world._shotChecks[targetKey]=check end
     return check
 end
-function Hunt.clearShot(world,from,target) return sightChecker(world,target)(from) end
+function Hunt.clearShot(world,from,target)
+    return sightChecker(world,target)(from)
+end
 function Hunt.firingStep(world,target,range,allowFields,diagonal)
     return Hunt.path(world,target,range,sightChecker(world,target),false,allowFields,diagonal)
 end
 function Hunt.reachableTarget(p,w,target,allowFields)
+    if planningWork then planningWork.reachable=planningWork.reachable+1 end
     local range=p.attackRange or 1
     local shot=sightChecker(w,target)
     if distance(w.player,target)<=range and shot(w.player) then return true end
     local cacheName=allowFields and '_reachableFields' or '_reachable'
     local reachable=w[cacheName]
     if not reachable then
+        if planningWork then planningWork.builds=planningWork.builds+1 end
         local allowed={}
         for _,t in ipairs(w.tiles) do if t.z==w.player.z and (t.walkable or (allowFields and t.stepable)) then allowed[cell(t)]=t end end
         for _,c in ipairs(w.creatures) do if c.kind~='self' and not c.removed and c.healthPercent>0 then allowed[cell(c)]=nil end end
@@ -705,6 +727,109 @@ local function rememberFocus(p,s,w,now,f,target)
     end
     f.following=following
     f.position={x=target.x,y=target.y,z=target.z}; f.seenAt=now
+end
+-- Local cover detours are bounded to four cardinal steps from their episode origin.
+-- Keep a destination across decisions so normal melee approach cannot undo a retreat.
+function Hunt.defensiveStep(p,s,w,now,target)
+    local player=w.player
+    local function note(message) if s.diagnostics then s.diagnostics[#s.diagnostics+1]='Cover: '..message end end
+    local function abandon(reason)
+        if s.cover then note(reason) end
+        s.cover=nil;s.defensiveNextAt=now+2000
+    end
+    if not p.defensivePositioning then s.cover=nil;s.coverOrigin=nil;return nil end
+    if s.coverOrigin and s.coverOrigin.z~=player.z then s.cover=nil;s.coverOrigin=nil end
+    if s.escape or s.transition or s.floorRecovery or s.afterStair or s.recovery then s.cover=nil;s.coverOrigin=nil;return nil end
+    if not target or target.removed or target.healthPercent<=0 or target.z~=player.z then return nil end
+    if w.healingBlocksMovement or s.corpseHold or s.stackMove or s.lootOwner or (w.lootOwner and w.lootOwner~='') or player.health*100/player.maxHealth<(p.minHealthPercent or 40) then return nil end
+    local threats,occupied,nearby={},{},0
+    for _,c in ipairs(w.creatures) do
+        if not c.removed and c.healthPercent>0 and c.z==player.z then
+            occupied[cell(c)]=true
+            if c.kind=='monster' and distance(player,c)<=8 then
+                threats[#threats+1]=c;if distance(player,c)<=4 then nearby=nearby+1 end
+            end
+        end
+    end
+    if #threats<2 then s.cover=nil;s.coverOrigin=nil;return nil end
+    if not s.cover and nearby<2 then return nil end
+    local tiles={};for _,t in ipairs(w.tiles) do if t.z==player.z then tiles[cell(t)]=t end end
+    local dirs={{0,-1,'UP'},{1,0,'RIGHT'},{0,1,'DOWN'},{-1,0,'LEFT'}}
+    local forbidden={}
+    for _,point in ipairs(p.route or {}) do if point.transition or point.step then forbidden[cell(point)]=true end end
+    local function clean(pos)
+        local t=tiles[cell(pos)]
+        return t and t.walkable and not t.emergencyOnly and not forbidden[cell(pos)]
+    end
+    local function openings(pos)
+        local count=0
+        for y=-1,1 do for x=-1,1 do if x~=0 or y~=0 then
+            local t=tiles[cell({x=pos.x+x,y=pos.y+y,z=pos.z})]
+            if not t or t.walkable or t.stepable or t.emergencyStepable or t.emergencyOnly then count=count+1 end
+        end end end
+        return count
+    end
+    local function pressure(pos)
+        local adjacent,nearest=0,99
+        for _,c in ipairs(threats) do local d=distance(pos,c);if d<=1 then adjacent=adjacent+1 end;nearest=math.min(nearest,d) end
+        return adjacent,nearest
+    end
+    local state=s.cover
+    if state then
+        if now>=state.untilTime or not clean(state.goal) or (occupied[cell(state.goal)] and cell(state.goal)~=cell(player)) then abandon('destination expired or blocked; normal combat resumes');return nil end
+        if cell(player)==cell(state.goal) then
+            state.arrivedAt=state.arrivedAt or now
+            if openings(player)>state.openings then abandon('cover changed; normal combat resumes');return nil end
+            if distance(player,target)<=(p.attackRange or 1) and Hunt.clearShot(w,player,target) then return nil end
+            for _,c in ipairs(threats) do
+                if c.id~=target.id and Hunt.matches(p,c) and not Hunt.deferred(p,s,w,c,now) and distance(player,c)<=(p.attackRange or 1) and Hunt.clearShot(w,player,c) then
+                    s.focus=nil;s.spellFocusId=nil;s.acquireCandidate=c.id
+                    if s.spellTarget then SpellTargets.cancel(s,now,'attack a monster that reached cover') end
+                    return nil
+                end
+            end
+            if now-state.arrivedAt>=4000 then abandon('monsters did not approach within four seconds; normal combat resumes');return nil end
+            return {kind='wait',ms=40,reason='cover: waiting at chokepoint for monsters'}
+        end
+    end
+    if player.walking or now<(s.defensiveNextAt or 0) then
+        if state then return {kind='wait',ms=25,reason='cover: continuing committed detour'} end
+        return nil
+    end
+    s.defensiveNextAt=now+400
+    local origin=s.coverOrigin or {x=player.x,y=player.y,z=player.z}
+    local initialOpen=openings(player);local initialAdjacent,initialNearest=pressure(player)
+    local queue,head={{x=player.x,y=player.y,z=player.z,depth=0,adjacent=initialAdjacent,nearest=initialNearest}},1
+    local seen={[cell(player)]=true};local best,bestScore=nil,math.huge
+    while head<=#queue do
+        local node=queue[head];head=head+1
+        if node.depth<4 then for _,d in ipairs(dirs) do
+            local pos={x=node.x+d[1],y=node.y+d[2],z=node.z,depth=node.depth+1,key=node.key or d[3]}
+            local k=cell(pos)
+            if not seen[k] and math.abs(pos.x-origin.x)+math.abs(pos.y-origin.y)<=4 and clean(pos) and not occupied[k] and distance(pos,target)<=7 then
+                local adjacent,nearest=pressure(pos)
+                if adjacent<=node.adjacent and nearest>=node.nearest then
+                    seen[k]=true;pos.adjacent=adjacent;pos.nearest=nearest;queue[#queue+1]=pos
+                    if state then
+                        if k==cell(state.goal) then best=pos;break end
+                    else
+                        local open=openings(pos);local exits=0
+                        for _,edge in ipairs(dirs) do local e={x=pos.x+edge[1],y=pos.y+edge[2],z=pos.z};if clean(e) and not occupied[cell(e)] then exits=exits+1 end end
+                        local score=open*100+adjacent*200+pos.depth*10
+                        if exits>0 and open<=initialOpen-2 and Hunt.clearShot(w,pos,target) and score<bestScore then best=pos;bestScore=score;best.openings=open end
+                    end
+                end
+            end
+        end end
+        if state and best then break end
+    end
+    if not best then if state then abandon('no safe path to destination; normal combat resumes') end;return nil end
+    if not state then
+        s.coverOrigin=origin
+        s.cover={goal={x=best.x,y=best.y,z=best.z},openings=best.openings,untilTime=now+10000}
+        note('detour to '..cell(best)..'; exposed sides '..initialOpen..' -> '..best.openings..'; route waypoint retained')
+    end
+    return {kind='step',key=best.key,reason='defensive positioning: fewer exposed melee sides'}
 end
 function Hunt.kite(p,s,w,now,target)
     if not p.experimentalKiting or (p.attackRange or 1)<2 then return nil end
@@ -1452,11 +1577,12 @@ local function corpseExists(w,c)
     end end
     return false
 end
-local function covered(w,c)
+local function covered(w,c,allowSelf)
     for _,v in ipairs(w.creatures) do
-        if not v.removed and v.healthPercent>0 and cell(v)==cell(c) then return true end
+        if not v.removed and v.healthPercent>0 and cell(v)==cell(c) and
+            not (allowSelf and v.kind=='self' and cell(v)==cell(w.player)) then return true end
     end
-    return cell(w.player)==cell(c)
+    return not allowSelf and cell(w.player)==cell(c)
 end
 -- Verified on this client: the user-opened already-skinned Minotaur is
 -- container 4273, named "dead minotaur", despite its corpse flag being false.
@@ -1667,14 +1793,33 @@ local function reconcileCorpses(s,w,now)
     end
     s.corpsePruneAt=s.corpsePruneAt or now+10000
     if now>=s.corpsePruneAt then
+        if planningWork then __profilePhase('Hunt.next / corpse history pruning') end
         s.corpsePruneAt=now+10000
-        local ordered={}
-        for k,v in pairs(s.corpseMemory) do ordered[#ordered+1]={key=k,seen=v.seen} end
-        table.sort(ordered,function(a,b) return a.seen<b.seen end)
-        for index,v in ipairs(ordered) do if now-v.seen>=3600000 or index<=#ordered-4096 then
-            for _,i in ipairs(s.corpseMemory[v.key].items) do s.handled[identity(i)]=nil end
-            s.corpseMemory[v.key]=nil
-        end end
+        local count=0;local expired={}
+        for k,v in pairs(s.corpseMemory) do
+            count=count+1
+            if count>4096 then break end
+            if now-v.seen>=3600000 then expired[#expired+1]=k end
+        end
+        if count>4096 then
+            -- Preserve the existing oldest-record eviction order, including
+            -- timestamp ties, whenever there actually is excess history.
+            local ordered={};count=0
+            for k,v in pairs(s.corpseMemory) do count=count+1;ordered[count]={key=k,seen=v.seen} end
+            table.sort(ordered,function(a,b) return a.seen<b.seen end)
+            for index,v in ipairs(ordered) do if now-v.seen>=3600000 or index<=count-4096 then
+                for _,i in ipairs(s.corpseMemory[v.key].items) do s.handled[identity(i)]=nil end
+                s.corpseMemory[v.key]=nil
+            end end
+        else
+            -- No ordering is needed without excess history. Avoid allocating
+            -- a table per retained entry just to discover there is no eviction.
+            for _,key in ipairs(expired) do
+                for _,i in ipairs(s.corpseMemory[key].items) do s.handled[identity(i)]=nil end
+                s.corpseMemory[key]=nil
+            end
+        end
+        if planningWork then planningWork.historyEntries=count end
         s.handled={}
         for _,c in ipairs(s.queue) do s.handled[identity(c)]=true end
         for _,c in ipairs(s.completedCorpses or {}) do s.handled[identity(c)]=true end
@@ -1960,7 +2105,8 @@ local function lootActionNeeded(p,w,c)
         (not c.basicLootSent or w.selectedLootReady~=false or c.lootPending)
 end
 function Hunt.corpseWorkReady(p,w,c,approach)
-    return lootActionNeeded(p,w,c) or
+    local passOnly=approach and p.rightClickLootWhileMoving and w.passLootEnabled and c.movingLootOnPass
+    return (not passOnly and lootActionNeeded(p,w,c)) or
         (p.skin and p.skin.enabled and not c.skinned and (not approach or not c.skinRetryOnPass) and skinEligible(p,c.id,c.targetName))
 end
 local function corpseDone(p,c)
@@ -2314,7 +2460,7 @@ local function priorityLootTask(p,s,w,now)
     if not p.loot or not p.loot.enabled then return nil end
     for _,c in ipairs(s.queue) do
         if c.lootPriority and lootActionNeeded(p,w,c) and c.z==w.player.z and now<c.expires and now>=(c.retryAt or 0) and
-            distance(w.player,c)<=(p.lootDistance or 3) and corpseExists(w,c) and not covered(w,c) then return c end
+            distance(w.player,c)<=(p.lootDistance or 3) and corpseExists(w,c) and not covered(w,c,true) then return c end
     end
 end
 local function corpseAction(p,s,w,now)
@@ -2323,7 +2469,7 @@ local function corpseAction(p,s,w,now)
     -- Never replace it with another corpse and spend fifteen seconds on busy replies.
     if s.lootOwner then
         local c=s.lootOwner
-        if not w.player.walking and distance(w.player,c)==1 and not covered(w,c) and corpseExists(w,c) and now>=(c.retryAt or 0) then
+        if not w.player.walking and distance(w.player,c)<=1 and not covered(w,c,true) and corpseExists(w,c) and now>=(c.retryAt or 0) then
             return {kind='loot',corpse=c}
         end
         return nil
@@ -2332,7 +2478,7 @@ local function corpseAction(p,s,w,now)
     -- Combat/kiting still run outside this function and may interrupt movement.
     if not w.player.walking then for _,c in ipairs(s.queue) do
         if p.loot and p.loot.enabled and c.lootPending and now<c.expires and now>=(c.retryAt or 0) and
-            (not s.corpseHold or s.corpseHold.corpse==c) and distance(w.player,c)==1 and not covered(w,c) and corpseExists(w,c) then
+            (not s.corpseHold or s.corpseHold.corpse==c) and distance(w.player,c)<=1 and not covered(w,c,true) and corpseExists(w,c) then
             if accessibleCorpse(corpseTile(w,c),c) then return {kind='loot',corpse=c} end
         end
     end end
@@ -2340,6 +2486,8 @@ local function corpseAction(p,s,w,now)
     for _,c in ipairs(s.queue) do if c.movedByBot and not c.looted then
         if now-c.movedByBot>=5000 then deferStack(s,c,now,'moved corpse could not be exposed for loot')
         elseif distance(w.player,c)==0 then
+            if lootActionNeeded(p,w,c) and not w.player.walking and not covered(w,c,true) and corpseExists(w,c) and
+                now>=(c.retryAt or 0) and accessibleCorpse(corpseTile(w,c),c) then return {kind='loot',corpse=c} end
             local target=nil
             for _,v in ipairs(w.creatures) do if v.id==w.targetId and v.healthPercent>0 and not v.removed then target=v end end
             return Hunt.lootStep(p,s,w,now,p.route[s.index],target) or {kind='wait',ms=50}
@@ -2376,7 +2524,7 @@ local function corpseAction(p,s,w,now)
             end
         else c.missingSince=nil; c.missingReads=nil end
         if Hunt.corpseWorkReady(p,w,c) and (not priorityWaiting or c==priorityWaiting or c.lootPending) and present and
-            (not s.corpseHold or s.corpseHold.corpse==c) and distance(w.player,c)<=1 and not w.player.walking and not covered(w,c) and now>=(c.retryAt or 0) then
+            (not s.corpseHold or s.corpseHold.corpse==c) and distance(w.player,c)<=1 and not w.player.walking and not covered(w,c,lootActionNeeded(p,w,c)) and now>=(c.retryAt or 0) then
             local t=corpseTile(w,c)
             if not accessibleCorpse(t,c) then
                 if not corpseDone(p,c) then
@@ -2396,7 +2544,8 @@ local function corpseAction(p,s,w,now)
     end
 end
 -- Prepare a small gold-only pickup during the current step. The native adapter
--- waits for that step, rechecks the tile, and never clicks a moving projection.
+-- normally waits for settlement; the optional moving mode verifies the camera
+-- projection and defers any uncertain click instead.
 local function passLootAction(p,s,w,now)
     if not w.passLootEnabled or not w.player.walking or not p.loot or not p.loot.enabled or
         s.recovery or s.transition or s.afterStair or s.corpseHold or s.stackMove then return nil end
@@ -2420,6 +2569,7 @@ end
 -- Compare complete loaded-map paths, allowing a small detour around obstacles.
 -- Unknown waypoint paths keep the conservative fallback instead of guessing.
 function Hunt.lootStep(p,s,w,now,routeGoal,target,maxApproachSteps)
+    if planningWork then planningWork.approaches=planningWork.approaches+1 end
     local strict=p.lootBeforeRoute and p.loot and p.loot.enabled
     local priority=priorityLootTask(p,s,w,now)
     -- Special loot is strict only for this bounded approach. It can use the
@@ -2598,7 +2748,12 @@ function Hunt.result(p,s,action,sent,now,w)
     local c=action.corpse
     if action.kind=='loot' and c and c.basicLootSent then c.processedAt=now end
     if action.kind=='loot' and type(sent)=='string' then
-        if sent=='busy' then
+        if sent=='moving-sent' or sent=='moving-deferred' then
+            c.movingLootOnPass=true;c.retryAt=now+1000;c.routeDeferUntil=c.retryAt
+            c.debugReason=sent=='moving-sent' and 'moving right-click sent; awaiting client loot state' or 'moving click deferred; retry on next safe pass'
+            s.localPickup=nil
+            return
+        elseif sent=='busy' then
             -- Another corpse owns the transaction. This task did not open.
             c.retryAt=now+300
             return
@@ -2793,14 +2948,18 @@ end
 local function nextAction(p,s,w,now)
     s.diagnostics={}
     p.learnedCorpses=w.learnedCorpses or p.learnedCorpses
+    if planningWork then __profilePhase('Hunt.next / stack updates') end
     wakeChangedStacks(s,w,now)
     s.stackSnapshot={}
     updateStackMove(s,w,now)
+    if planningWork then __profilePhase('Hunt.next / corpse reconciliation') end
     if (p.loot and p.loot.enabled) or (p.skin and p.skin.enabled) or #s.queue>0 or #(s.completedCorpses or {})>0 then reconcileCorpses(s,w,now) end
+    if planningWork then __profilePhase('Hunt.next / skin and corpse discovery') end
     rememberSkinChanges(p,s,w,now)
     settleSkinChecks(p,s,w,now)
     scanKnownCorpses(p,s,w,now)
     attributeWitnessedCorpses(s,w,now)
+    if planningWork then __profilePhase('Hunt.next / health and loot ownership') end
     local player=w.player
     if player.health~=player.health or player.maxHealth~=player.maxHealth or player.maxHealth<=0 or
         player.maxHealth==math.huge or player.health<0 or player.health>player.maxHealth then
@@ -2809,7 +2968,7 @@ local function nextAction(p,s,w,now)
     if player.health==0 then return stop('Player is not alive; session stopped') end
     if player.health/player.maxHealth*100<(p.minHealthPercent or 40) then
         local healingEnabled=w.healingEnabled
-        if healingEnabled==nil then healingEnabled=w.healingRecoveryPending or p.healing and p.healing.enabled end
+        if healingEnabled==nil then healingEnabled=w.healingRecoveryPending or p.healing and p.healing.enabled or p.healthPotion and p.healthPotion.enabled end
         if healingEnabled then
             if not s.healthWaitingAt then
                 s.healthWaitingAt=now
@@ -2842,17 +3001,57 @@ local function nextAction(p,s,w,now)
     if foreign then beginForeignEscape(s,foreign,now,escapeCause) end
     local owner=s.lootOwner
     if s.escape and owner then return {kind='cancelLoot',corpse=owner,reason=escapePrefix(s.escape)..': aktive Loot-Transaktion abbrechen'} end
-    -- Healing's movement hold is handled above. A spell-only cooldown must
-    -- not give the next combat task priority over an easy corpse interaction.
+    -- Cover movement is decided before new loot and normal melee approach.
+    -- Existing input ownership, healing and escape keep their priority.
+    if not p.defensivePositioning then s.cover=nil;s.coverOrigin=nil end
+    if p.defensivePositioning and not s.escape and not s.transition and not s.floorRecovery and not s.forcedStep and player.z==(s.afterStair or p.route[s.index]).z and not s.lootOwner and not s.corpseHold and not s.stackMove then
+        local coverTarget
+        for _,c in ipairs(w.creatures) do if c.id==w.targetId and c.kind=='monster' and not c.removed and c.healthPercent>0 and Hunt.matches(p,c) then coverTarget=c;break end end
+        if coverTarget then
+            -- Urgent ranged kiting can override the detour; ordinary pursuit cannot.
+            local urgent=false
+            if p.experimentalKiting and (p.attackRange or 1)>1 then
+                for _,c in ipairs(w.creatures) do if c.kind=='monster' and not c.removed and c.healthPercent>0 and c.z==player.z and distance(player,c)<math.min(p.kiteDistance or 3,p.attackRange or 1) then urgent=true;break end end
+            end
+            if not urgent then
+                local coverAction=Hunt.defensiveStep(p,s,w,now,coverTarget)
+                if coverAction then
+                    local cast=Hunt.clearShot(w,player,coverTarget) and spellAction(p,s,w,now,coverTarget)
+                    if cast then if coverAction.kind=='step' then coverAction.spell=cast else return cast end end
+                    return coverAction
+                end
+            else s.cover=nil end
+        else
+            local living=0;for _,c in ipairs(w.creatures) do if c.kind=='monster' and not c.removed and c.healthPercent>0 and c.z==player.z and distance(player,c)<=8 then living=living+1 end end
+            if living<2 then s.cover=nil;s.coverOrigin=nil end
+        end
+    end
     local lootFirst=p.lootBeforeCombat and p.loot and p.loot.enabled and not s.escape and not s.floorRecovery and not s.transition and not s.recovery and not s.stackMove
+    if planningWork then __profilePhase('Hunt.next / loot-first policy') end
     if lootFirst and not owner and not (w.selectedLootReady==false and w.passLootEnabled==false) then
         for _,c in ipairs(s.queue) do
-            if lootActionNeeded(p,w,c) and now<c.expires and now>=(c.retryAt or 0) and distance(player,c)==1 and corpseExists(w,c) and not covered(w,c) and accessibleCorpse(corpseTile(w,c),c) then
+            if lootActionNeeded(p,w,c) and now<c.expires and now>=(c.retryAt or 0) and distance(player,c)<=1 and corpseExists(w,c) and not covered(w,c,true) and accessibleCorpse(corpseTile(w,c),c) then
                 if player.walking then
+                    if p.rightClickLootWhileMoving and w.passLootEnabled then
+                        local moving=passLootAction(p,s,w,now)
+                        if moving then return moving end
+                    end
                     if c.createdAt and now-c.createdAt<=1000 then
                         local settling=s.lootFirstSettle
                         if not settling or settling.instance~=c.instance then settling={instance=c.instance,untilTime=now+750};s.lootFirstSettle=settling end
-                        if now<settling.untilTime then return {kind='wait',ms=25,reason='loot first: fresh kill movement settling'} end
+                        if now<settling.untilTime then
+                            -- Acquire through the keyboard while the current
+                            -- step finishes, without starting another approach
+                            -- or abandoning the nearby corpse's priority.
+                            if w.targetId==0 then
+                                for _,v in ipairs(w.creatures) do if Hunt.matches(p,v) and not Hunt.deferred(p,s,w,v,now) and Hunt.clearShot(w,player,v) then
+                                    local selection=combatFirst(p,s,w,now)
+                                    if selection and selection.combatSelection then return selection end
+                                    break
+                                end end
+                            end
+                            return {kind='wait',ms=25,reason='loot first: fresh kill movement settling'}
+                        end
                     end
                 else
                 s.lootFirstSettle=nil
@@ -2876,16 +3075,18 @@ local function nextAction(p,s,w,now)
         local pickup=Hunt.lootStep(closeProfile,s,w,now,p.route[s.index],nil,2)
         if pickup and pickup.kind=='step' then pickup.reason='loot first: nearby corpse before next target';return pickup end
     end
+    if planningWork then __profilePhase('Hunt.next / combat-first policy') end
     local combat=not (lootFirst and owner) and combatFirst(p,s,w,now)
     if combat then return combat end
+    if planningWork then __profilePhase('Hunt.next / active loot and transitions') end
     if owner then
         if w.lootPhase=='AwaitingCancelOpen' or w.lootPhase=='AwaitingCancelClose' then
             return {kind='cancelLoot',corpse=owner,reason='finishing interrupted loot cleanup'}
         end
         local exactGround=corpseExists(w,owner)
         local refreshedGround=not exactGround and w.lootPhase and w.lootPhase~='Idle' and activeLootReplacement(w,owner) or nil
-        if distance(player,owner)~=1 or (not exactGround and not refreshedGround) or now>=owner.expires or (w.lootAgeMs or 0)>=14000 then
-            local why=distance(player,owner)~=1 and 'player left adjacency' or
+        if distance(player,owner)>1 or (not exactGround and not refreshedGround) or now>=owner.expires or (w.lootAgeMs or 0)>=14000 then
+            local why=distance(player,owner)>1 and 'player left adjacency' or
                 (not exactGround and not refreshedGround) and 'ground identity missing or ambiguous' or
                 now>=owner.expires and 'corpse task expired' or 'transaction exceeded 14 seconds'
             return {kind='cancelLoot',corpse=owner,reason=why..'; player='..cell(player)..'; corpse='..cell(owner)..'; expected='..owner.id..'@'..owner.instance..'; phase='..tostring(w.lootPhase)}
@@ -2900,7 +3101,7 @@ local function nextAction(p,s,w,now)
             if not lootFirst and w.targetId==0 and attackable and not owner.ownerAttackTried and now-s.lastAttack>=250 then
                 owner.ownerAttackTried=true;s.lastAttack=now;return {kind='key',key=p.attackKey or 'SPACE',ms=25}
             end
-            if covered(w,owner) then return {kind='cancelLoot',corpse=owner,reason='corpse covered during active loot'} end
+            if covered(w,owner,true) then return {kind='cancelLoot',corpse=owner,reason='corpse covered during active loot'} end
             if now<(owner.retryAt or 0) or (w.corpseInputReadyInMs or 0)>0 then return {kind='wait',ms=math.max(2,math.min(25,w.lootPollMs or 25)),reason='active loot: container update'} end
             return {kind='loot',corpse=owner}
         end
@@ -2955,7 +3156,7 @@ local function nextAction(p,s,w,now)
         end
         return {kind='wait',ms=100}
     end
-    if s.escape then return foreignEscapeAction(p,s,w,now,foreign) end
+    if s.escape then s.cover=nil;s.coverOrigin=nil;return foreignEscapeAction(p,s,w,now,foreign) end
     if player.z~=(s.afterStair or p.route[s.index]).z then
         return FloorRecovery.action(p,s,w,now,(s.afterStair or p.route[s.index]).z)
     end
@@ -2966,6 +3167,7 @@ local function nextAction(p,s,w,now)
             return forcedStepAction(p,s,player,now,forcedGoal)
         end
     end
+    if planningWork then __profilePhase('Hunt.next / target evaluation') end
     local target, candidates, ready
     local priority,priorityRank,priorityDistance,priorityPressureCount
     local pressureRadius=p.focusPursuitRange or 3
@@ -3177,6 +3379,7 @@ local function nextAction(p,s,w,now)
         end
         s.active=nil; s.attackAttempts=0; s.progressAt=now; s.lastPosition=cell(player)
     end
+    if planningWork then __profilePhase('Hunt.next / pending corpses and combat') end
     for index=#s.pending,1,-1 do
         local pending=s.pending[index]; local found=pending.attributed or false
         local loaded=corpseTile(w,pending.target)
@@ -3349,6 +3552,7 @@ local function nextAction(p,s,w,now)
                 end
             end
         end
+
         if not hold and not Hunt.clearShot(w,player,target) then
             if player.walking then return {kind='wait',ms=25} end
             local toward=Hunt.firingStep(w,target,p.attackRange or 1,nil,diagonalWalking(p))
@@ -3427,6 +3631,7 @@ local function nextAction(p,s,w,now)
         s.attackAttempts=s.attackAttempts+1; s.lastAttack=now
         return {kind='key',key=p.attackKey or 'SPACE',ms=25}
     end
+    if planningWork then __profilePhase('Hunt.next / route decision') end
     s.kiting=nil; s.retargeting=nil
     if nearby then return nearby end
     if notice then return notice end
@@ -3739,6 +3944,13 @@ function Hunt.guardNavigationLoop(p,s,w,now,action)
     return {kind='wait',ms=25,reason='navigation loop interrupted; retaining recorded waypoint',spell=action.spell}
 end
 function Hunt.next(p,s,w,now)
+    local profiling=__profiling and __profilePlanBegin and __profilePlanEnd and __profilePhase
+    planningWork=nil
+    if profiling then
+        planningWork={paths=0,reachable=0,builds=0,shots=0,traces=0,approaches=0,historyEntries=-1}
+        __profilePlanBegin(#w.tiles,#w.creatures,#s.queue,#s.pending,#s.checks,s.terrainCount or 0)
+        __profilePhase('Hunt.next / terrain preparation')
+    end
     w._selectionCandidate=nil
     TerrainSafety.prepare(w)
     -- Remember terrain only, never cached creatures or corpse identities. Fresh
@@ -3766,6 +3978,7 @@ function Hunt.next(p,s,w,now)
     -- A fresh hunt may be started from anywhere in the spawn. Resolve its
     -- first destination once, using the nearest waypoint on the current
     -- floor. Pause/resume keeps its existing index and never re-resolves it.
+    if profiling then __profilePhase('Hunt.next / route bookkeeping') end
     resolveInitialWaypoint(p,s,w,now)
     -- Only time spent navigating counts toward route-stall deadlines.
     -- Corpse gestures, spell inputs and intentional rests can leave position unchanged.
@@ -3785,10 +3998,12 @@ function Hunt.next(p,s,w,now)
     s.waitingCorpse=nil
     s.waitingHold=nil
     -- Observe before target clearing / transition waits can return early.
+    if profiling then __profilePhase('Hunt.next / creature and corpse tracking') end
     trackMonsters(p,s,w,now)
     if p.experimentalAdaptive then AdaptiveHunt.observe(p,s,w,now);AdaptiveHunt.observeRoute(p,s,w) end
     -- Remember consecutive ordinary points actually passed during a detour.
     -- No geometric shortcut over unvisited points, stairs, teleports or the end.
+    if profiling then __profilePhase('Hunt.next / movement feedback and route progress') end
     if s.transition or s.forcedStep or s.returning or s.recovery or s.afterStair or s.restUntil then s.lootRoutePass=nil
     elseif w.targetId~=0 or s.localPickup or s.lootDetouring then
         local pass=s.lootRoutePass
@@ -3812,7 +4027,9 @@ function Hunt.next(p,s,w,now)
         end
     end
     local restore,moveNotice=applyMovementFeedback(s,w,now)
+    if profiling then __profilePhase('Hunt.next / action selection') end
     local action=nextAction(p,s,w,now)
+    if profiling then __profilePhase('Hunt.next / greeting and spell rules') end
     -- Greetings are intentionally lowest priority: wait until the scene is
     -- clear and no transaction, retreat, healing or movement is active. The
     -- visible-player timer is separate from the persisted daily name claim.
@@ -3849,18 +4066,21 @@ function Hunt.next(p,s,w,now)
             if t.items[1] and not t.items[1].corpse and not t.items[1].container then action.skinGround=identity(t.items[1]) end
         end
     end
+    if profiling then __profilePhase('Hunt.next / safety and navigation guards') end
     action=TerrainSafety.guard(w,action)
     action=Hunt.guardNavigationLoop(p,s,w,now,action)
     s.lootDetouring=action.kind=='step' and (action.lootDetour or action.corpse~=nil)
     s.pickupNavigating=action.kind=='step' and s.localPickup~=nil and action.corpse==s.localPickup.corpse
     for _,entry in ipairs(restore) do entry.tile.walkable=entry.walkable;entry.tile.stepable=entry.stepable end
     if moveNotice then s.diagnostics[#s.diagnostics+1]=moveNotice end
+    if profiling then __profilePhase('Hunt.next / pending loot and wait diagnostics') end
     explainPendingLoot(p,s,w,now,action)
     Hunt.waitStatus(s,w,action,now)
     -- Only consecutive waits for this corpse count. Combat, healing, another
     -- corpse, or a route step ends the previous settlement episode.
     if previousWait and previousWait~=s.waitingCorpse then previousWait.settlingAt=nil;previousWait.gestureWaitAt=nil end
     if previousHold and previousHold~=s.waitingHold then previousHold.walkingSince=nil end
+    if profiling then __profilePhase('Hunt.next / target finalization and cleanup') end
     if w.preciseTargeting and p.view and action.kind=='key' and action.key==(p.attackKey or 'SPACE') and not action.selectTarget then
         local wantedId=s.spellTarget and s.spellTarget.id or s.focus and s.focus.id
         local chosen=w._selectionCandidate
@@ -3889,6 +4109,10 @@ function Hunt.next(p,s,w,now)
         else action.intent='route: waypoint '..s.index end
     end
     w._selectionCandidate=nil;w._tileLookup=nil; w._shotChecks=nil; w._reachable=nil; w._reachableFields=nil;w._pathBlocked=nil
+    if profiling then
+        __profilePlanEnd(action.kind,action.reason or action.intent or '',planningWork.paths,planningWork.reachable,planningWork.builds,planningWork.shots,planningWork.traces,planningWork.approaches,planningWork.historyEntries,#(s.completedCorpses or {}))
+    end
+    planningWork=nil
     return action
 end
 function Hunt.resume(p,s,w,now)
@@ -3963,11 +4187,15 @@ function Hunt.resume(p,s,w,now)
 end
 function Hunt.run(profile)
     Hunt.validate(profile)
+    World.recoverySetup(true)
+    local health=profile.healthPotion or {enabled=false}
+    World.healthPotion(health.enabled,health.key,health.belowPercent,health.intervalMs,profile.recoveryPriority)
     local heal=profile.healing or {enabled=true,key='2',belowPercent=50,cooldownMs=1000}
     if heal.mode=='rune' or heal.mode=='hybrid' then World.runeHealing(heal.enabled,heal.rune,heal.belowPercent,heal.cooldownMs,profile.minHealthPercent or 40,heal.mode=='hybrid' and heal.key or nil,heal.mode=='hybrid' and (heal.manaAbove or 200) or nil)
     else World.healing(heal.enabled,heal.key,heal.belowPercent,heal.cooldownMs,profile.minHealthPercent or 40) end
     local potion=profile.manaPotion or {enabled=false}
     World.manaPotion(potion.enabled,potion.key,potion.belowMana,potion.intervalMs)
+    World.recoverySetup(false)
     local s=Hunt.session()
     bot.log('World-coordinate hunt: '..(profile.name or 'custom'))
     local perf={}; local reportAt=World.now()+30000
@@ -3977,6 +4205,7 @@ function Hunt.run(profile)
         local readStarted=World.now()
         local w=World.state()
         local readMs=World.now()-readStarted
+        if type(w)=='table' and type(w.defensivePositioning)=='boolean' then profile.defensivePositioning=w.defensivePositioning end
         if type(w)=='table' and type(w.kiteDistance)=='number' then profile.kiteDistance=w.kiteDistance end
         if type(w)=='table' and type(w.skinEnabled)=='boolean' then
             s.skinDisabledLive=not w.skinEnabled
@@ -4023,7 +4252,7 @@ function Hunt.run(profile)
         if World.checkpoint() then s.resumePending=true
         else
         if action.kind=='stop' then World.huntStop(action.message) end
-        if action.kind=='done' then World.manaPotion(false); World.healing(false); bot.log(action.message); return end
+        if action.kind=='done' then World.healthPotion(false); World.manaPotion(false); World.healing(false); bot.log(action.message); return end
         if action.spell and World.cast(action.spell.key,action.spell.targetId,action.spell.range) then
             Hunt.spellResult(profile,s,action.spell,World.now(),w)
         end
@@ -4063,7 +4292,7 @@ function Hunt.run(profile)
                 sent=World.loot(action.corpse,profile.view,action.onPass,action.gap,
                     food and food.enabled and food.itemName or '',
                     food and food.enabled and food.eatFromCorpses or false,
-                    food and food.intervalMs or 60000)
+                    food and food.intervalMs or 60000,profile.rightClickLootWhileMoving==true)
             end
             Hunt.result(profile,s,action,sent,World.now(),w)
             if not sent then bot.log('Corpse input deferred: player, corpse or tile occupant changed') end

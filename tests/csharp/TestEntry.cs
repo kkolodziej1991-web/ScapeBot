@@ -6,23 +6,29 @@ namespace LuaActions {
             try {
                 string root=AppDomain.CurrentDomain.BaseDirectory;string mode=args.Length==0?"All":args[0];
                 if(mode=="UI"){App.SmokeTest(root);return 0;}
-                if(mode=="Packing"){VialSellingTests.Run();VialPackingTests.Run();VialPackingTests.Smoke(root);return 0;}
+                if(mode=="Trade"){TradeMacroTests.Run(root);return 0;}
+                if(mode=="Packing"){BackpackRebuildTests.Run();VialSellingTests.Run();VialPackingTests.Run();VialPackingTests.Smoke(root);return 0;}
                 if(mode=="Performance"){WorldTests.Benchmark(root);return 0;}
+                if(mode=="Profiling"){RuntimeProfilerTests.Run();RuntimeProfilerIntegrationTests.Run();PlanningProfileTests.Run();PlanningProfileTests.Integration(root);RuntimeProfilerIntegrationTests.VisualDemand(root);RuntimeProfileStore.Test(root);return 0;}
                 if(mode=="Project"){ProjectTests.Run(root);return 0;}
                 if(mode=="Background"){BackgroundInputTests.Run();return 0;}
                 if(mode=="Insights"){HuntInsightsTests.Run(root);HuntInsightsTests.Smoke(root);MainForm.PersistenceTest(root);return 0;}
                 if(mode=="Focus"){
+                    MovingLootTests.Tests(root);
                     var runner=new Runner(new DataOnlySink(),Console.WriteLine,new CaveConfig(),null,Runner.LoadHuntLibrary(root));
-                    foreach(string test in new[]{"combat-first.lua","focus-target.lua","focus-pursuit.lua"})runner.Run(File.ReadAllText(Path.Combine(root,"tests",test)),System.Threading.CancellationToken.None);
+                    foreach(string test in new[]{"combat-first.lua","cover-detour.lua","focus-target.lua","focus-pursuit.lua"})runner.Run(File.ReadAllText(Path.Combine(root,"tests",test)),System.Threading.CancellationToken.None);
                     return 0;
                 }
                 VirtualMouseTests.Run();BackgroundInputTests.Run();ContainerInputTests.Run();LootRecoveryTests.Run();HealingSafetyTests.Run();
                 if(mode=="Input")return 0;
                 ProjectTests.Run(root);
-                VialPackingTests.Run();
+                BackpackRebuildTests.Run();VialPackingTests.Run();
                 VialSellingTests.Run();
                 HuntInsightsTests.Run(root);
                 RuntimeProfilerTests.Run();RuntimeProfilerIntegrationTests.Run();RuntimeProfilerPanel.Test();RuntimeProfileStore.Test(root);
+                PlanningProfileTests.Run();PlanningProfileTests.Integration(root);
+                MovingLootTests.Tests(root);
+                TradeMacroTests.Run(root);
                 BufferedRuntimeLogTests.Run();MainForm.DiagnosticsUiTest(root);RuntimeProfilerIntegrationTests.VisualDemand(root);
                 ObservationTests.Run();GameplayToolsTests.Run(root);FlightRecorderTests.Run(root);NativeActionTests.Run(root);RoutePlannerTests.Run(root);
                 BackpackLootTests.Run();CorpseLearningTests.Run();ContainerUiTests.Run();ClientItemNamesTests.Run();LootCatalogTests.Run(root);

@@ -12,7 +12,7 @@ local function fixture()
 end
 local function own(s,w,c)
     Hunt.result({loot={enabled=true}},s,{kind='loot',corpse=c},'pending',0,w)
-    w.lootOwner='101:100:7:6301:body';w.lootPhase='AwaitingTransfer';w.lootAgeMs=100
+    w.lootOwner=c.x..':'..c.y..':'..c.z..':'..c.id..':'..c.instance;w.lootPhase='AwaitingTransfer';w.lootAgeMs=100
 end
 local p,s,w,enemy,c=fixture();own(s,w,c);c.ownerAttackTried=true;c.retryAt=9999
 local a=Hunt.next(p,s,w,100)
@@ -106,12 +106,13 @@ check(Hunt.next(p,s,w,100).selectTarget~=nil,'deferred corpses do not block comb
 
 p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;c.createdAt=0;w.player.walking=true
 local settling=Hunt.next(p,s,w,100)
-check(settling.kind=='wait' and settling.reason=='loot first: fresh kill movement settling','fresh adjacent kill briefly reserves movement settlement before new target acquisition')
+check(settling.combatSelection and settling.selectTarget.id==enemy.id,'fresh adjacent kill permits target acquisition while the existing step finishes')
 w.player.walking=false
 check(Hunt.next(p,s,w,150).kind=='loot','settled player loots immediately without a fixed extra sleep')
 p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;c.createdAt=0;w.player.walking=true
-Hunt.next(p,s,w,100)
+Hunt.next(p,s,w,100);w.targetId=enemy.id
 check(Hunt.next(p,s,w,400).kind=='wait','fresh kill keeps priority while a normal movement step finishes')
+w.targetId=0
 check(Hunt.next(p,s,w,850).selectTarget~=nil,'movement settlement reservation expires after 750 milliseconds')
 p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;c.createdAt=0;w.player.walking=true;w.healingBlocksMovement=true
 check(Hunt.next(p,s,w,100).reason=='healing recovery','healing overrides the fresh-kill settlement reservation')
@@ -133,3 +134,101 @@ for _,t in ipairs(w.tiles) do if t.x==c.x and t.y==c.y then t.items={} end end
 c.x=105
 for _,t in ipairs(w.tiles) do if t.x==c.x and t.y==c.y then t.items={{id=c.id,instance=c.instance,container=true,dragTop=true}} end end
 check(Hunt.next(p,s,w,100).selectTarget~=nil,'far corpses do not delay the next combat target')
+
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;c.createdAt=0;w.player.walking=true
+local acquired=Hunt.next(p,s,w,100)
+check(acquired.combatSelection and acquired.kind=='key' and not acquired.corpse,'moving acquisition does not start a new approach away from nearby loot')
+w.targetId=enemy.id;w.player.walking=false
+check(Hunt.next(p,s,w,150).kind=='loot','after moving acquisition the next settled decision loots before starting another approach')
+
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;c.createdAt=0;w.player.walking=true
+for _,t in ipairs(w.tiles) do if t.x==100 and t.y==101 then t.walkable=false;t.blocksSight=true end end
+local blocked=Hunt.next(p,s,w,100)
+check(blocked.kind=='wait' and not blocked.selectTarget,'loot settlement does not attempt blind selection or new movement behind a wall')
+
+local function underfoot()
+ local p,s,w,enemy,c=fixture();p.lootBeforeCombat=true
+ for _,t in ipairs(w.tiles) do if t.x==c.x and t.y==c.y then t.items={} end end
+ c.x=w.player.x;c.y=w.player.y
+ for _,t in ipairs(w.tiles) do if t.x==c.x and t.y==c.y then t.items={{id=c.id,instance=c.instance,container=true,dragTop=true}} end end
+ w.creatures[#w.creatures+1]={id=99,kind='self',name='Player',healthPercent=100,x=c.x,y=c.y,z=c.z}
+ return p,s,w,enemy,c
+end
+p,s,w,enemy,c=underfoot()
+local below=Hunt.next(p,s,w,100)
+check(below.kind=='loot' and below.corpse==c,'an exposed corpse under the settled player is looted before acquiring the next target')
+own(s,w,c)
+check(Hunt.next(p,s,w,150).kind=='loot','an owned underfoot transaction is not cancelled just because distance is zero')
+p,s,w,enemy,c=underfoot();c.movedByBot=50
+check(Hunt.next(p,s,w,100).kind=='loot','a moved-underfoot corpse can be looted without stepping away first')
+p,s,w,enemy,c=underfoot();w.creatures[#w.creatures+1]={id=18,kind='monster',name='Minotaur',healthPercent=100,x=c.x,y=c.y,z=c.z}
+check(Hunt.next(p,s,w,100).kind~='loot','a living monster sharing the player tile still blocks an ambiguous corpse click')
+p,s,w,enemy,c=underfoot();c.looted=true;p.loot.enabled=false
+check(Hunt.next(p,s,w,100).kind~='skin','underfoot looting does not enable skin-tool clicks on the player')
+
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;p.rightClickLootWhileMoving=true;c.createdAt=0;w.player.walking=true;w.passLootEnabled=true
+local passing=Hunt.next(p,s,w,100)
+check(passing.kind=='loot' and passing.onPass and passing.corpse==c,'enabled right-click mode offers a moving pickup during fresh-kill settlement')
+Hunt.result(p,s,passing,'moving-deferred',100,w)
+check(not c.looted and not c.lootPending and #s.queue==1 and not s.corpseHold and c.movingLootOnPass,'a rejected moving click keeps the corpse without a transfer, false completion or movement hold')
+p.lootBeforeRoute=true;p.skin.enabled=false;w.player.walking=false;w.player.x=98;w.creatures={};s.localPickup=nil
+check(Hunt.lootStep(p,s,w,1500,p.route[1],nil)==nil,'a deferred moving pickup cannot trigger strict-loot backtracking')
+p.skin.enabled=true
+check(Hunt.corpseWorkReady(p,w,c,true),'moving right-click deferral preserves separate stationary skin work')
+p.skin.enabled=false
+p.rightClickLootWhileMoving=false
+check(Hunt.corpseWorkReady(p,w,c,true),'disabling moving mode restores normal approach eligibility')
+
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;p.rightClickLootWhileMoving=true;c.createdAt=0;w.player.walking=true;w.passLootEnabled=true
+passing=Hunt.next(p,s,w,100);Hunt.result(p,s,passing,'moving-sent',100,w)
+check(not c.looted and c.movingLootOnPass,'a sent moving right-click is not itself proof of collected loot')
+for _,t in ipairs(w.tiles) do if t.x==c.x and t.y==c.y then t.items[1].lootState='looted' end end
+Hunt.next(p,s,w,400)
+check(c.looted and c.clientLootState=='looted','a later client loot-state change confirms the moving pickup')
+
+p,s,w,enemy,c=fixture();p.lootBeforeCombat=true;p.rightClickLootWhileMoving=true;c.createdAt=0;w.player.walking=true;w.passLootEnabled=false
+check(not Hunt.next(p,s,w,100).onPass,'selected-item mode does not request a moving pickup')
+
+-- Optional defensive positioning uses only a small, known local neighbourhood.
+do
+    local function defensiveFixture()
+        local p={defensivePositioning=true,attackRange=1,minHealthPercent=40,targetMode='all',route={{x=110,y=100,z=7}}}
+        local w={player={x=100,y=100,z=7,health=100,maxHealth=100},tiles={},creatures={}}
+        for y=96,104 do for x=96,104 do w.tiles[#w.tiles+1]={x=x,y=y,z=7,walkable=y~=98,blocksSight=y==98,items={}} end end
+        for i,pos in ipairs({{101,100},{102,100},{102,101}}) do w.creatures[i]={id=i,name='Rat',kind='monster',healthPercent=100,x=pos[1],y=pos[2],z=7} end
+        w.targetId=1
+        return p,Hunt.session(),w,w.creatures[1]
+    end
+    local p,s,w,target=defensiveFixture()
+    w.creatures[3]=nil -- Exactly two nearby monsters must activate the search.
+    local a=Hunt.defensiveStep(p,s,w,1000,target)
+    check(a and a.kind=='step' and a.key=='UP','defensive mode uses a nearby wall while keeping melee target in range')
+    check(Hunt.defensiveStep(p,s,w,1100,target).kind=='wait','defensive search is throttled without abandoning the selected destination')
+    p,s,w,target=defensiveFixture();w.healingBlocksSpells=true
+    a=Hunt.defensiveStep(p,s,w,1000,target)
+    check(a and a.key=='UP','spell-only cooldown does not prevent defensive movement')
+    w.player.x=s.cover.goal.x;w.player.y=s.cover.goal.y
+    local held=Hunt.defensiveStep(p,s,w,1500,target)
+    check(not held or held.kind=='wait','defensive position remains stable at the committed destination')
+    for _,reason in ipairs({'off','few','walking','healing','escape','loot','unknown','occupied','critical','hazard','sight'}) do
+        p,s,w,target=defensiveFixture()
+        if reason=='off' then p.defensivePositioning=false end
+        if reason=='few' then w.creatures[3]=nil;w.creatures[2]=nil end
+        if reason=='walking' then w.player.walking=true end
+        if reason=='healing' then w.healingBlocksMovement=true end
+        if reason=='escape' then s.escape={} end
+        if reason=='loot' then s.lootOwner={} end
+        if reason=='unknown' then for i=#w.tiles,1,-1 do if w.tiles[i].y==98 then table.remove(w.tiles,i) end end end
+        if reason=='occupied' then w.creatures[#w.creatures+1]={id=10,kind='player',healthPercent=100,x=100,y=99,z=7} end
+        if reason=='critical' then w.player.health=30 end
+        if reason=='hazard' or reason=='sight' then for _,t in ipairs(w.tiles) do if t.y==99 then if reason=='hazard' then t.walkable=false;t.stepable=true else t.blocksSight=true end end end end
+        local result=Hunt.defensiveStep(p,s,w,1000,target)
+        if reason=='occupied' then check(not result or result.key~='UP','defensive mode routes around occupied fields') else check(not result,'defensive mode rejects '..reason) end
+    end
+    p,s,w,target=defensiveFixture()
+    p.defensivePositioning=false;check(not Hunt.defensiveStep(p,s,w,1000,target),'disabled mode leaves no movement action')
+    p.defensivePositioning=true;check(Hunt.defensiveStep(p,s,w,1000,target)~=nil,'live enable takes effect without a new session')
+    p,s,w,target=defensiveFixture()
+    a=Hunt.next(p,s,w,1000)
+    check(a and a.kind=='step' and a.key=='UP' and a.reason=='defensive positioning: fewer exposed melee sides','normal combat planner uses defensive positioning with an active target')
+end

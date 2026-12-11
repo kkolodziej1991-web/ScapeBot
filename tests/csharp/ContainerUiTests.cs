@@ -36,6 +36,15 @@ namespace LuaActions {
             Check(!backpackUi.BackpackItems.Exists(i=>i.ItemId==2870),"obscured backpack items cannot be used as drag assignment targets");
             ContainerSnapshot c;var root=Scene(out c);var w=Match(root,c);
             Check(w.IdentityMatched && w.Slots[0].IdentityMatched && w.Slots[0].Visible && w.Slots[0].Unobstructed && w.Slots[1].ItemId==0,"links root container and occupied/empty UI slots by object identity");
+            var recoveryRoot=Scene(out c);recoveryRoot.Children[0].Child("contentsPanel").Child("item7").ItemAddress=0xBAD;
+            var recoveryUi=ContainerUiMatcher.Match(recoveryRoot,new[]{c});var recoveryWindow=recoveryUi.Windows[0];
+            Check(!recoveryWindow.IdentityMatched&&recoveryWindow.HeaderIdentityMatched,"header identity remains available when an unrelated item slot disagrees");
+            Check(BackpackRebuildPort.NavigationPoint(recoveryUi,c,-1,VerifiedClickKind.ContainerBack)==new Point(707,89),"sorter can use the verified back arrow despite an unrelated slot conflict");
+            Check(BackpackRebuildPort.NavigationPoint(recoveryUi,c,0,VerifiedClickKind.ContainerOpen)==new Point(623,121),"sorter opens only an individually verified visible slot");
+            bool blocked=false;try{BackpackRebuildPort.NavigationPoint(recoveryUi,c,7,VerifiedClickKind.ContainerOpen);}catch(BackpackNavigationUnavailableException){blocked=true;}Check(blocked,"the conflicting target slot itself remains blocked");
+            recoveryRoot.Children[0].Child("contentsPanel").Visible=false;recoveryUi=ContainerUiMatcher.Match(recoveryRoot,new[]{c});
+            Check(BackpackRebuildPort.NavigationPoint(recoveryUi,c,-1,VerifiedClickKind.ContainerBack)==new Point(707,89),"collapsed contents do not prevent returning through an unobstructed back arrow");
+            root=Scene(out c);
             root.Children[0].Id="transientContainer5";w=Match(root,c);
             Check(w.IdentityMatched && w.Slots[0].Unobstructed && w.CloseUnobstructed,"temporary corpse window uses transientContainer plus the native index");
             root=Scene(out c);root.Children[0].Id="backpack_18012654850972_97237331045177";w=Match(root,c);

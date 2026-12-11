@@ -14,10 +14,10 @@ namespace LuaActions {
             public Action<int> AfterWait;
             public bool Valid=true,Covered,Held,Focus=true;
             public int Cancels,Verifies,CursorReads;public long Time;
-            public VirtualMouse Mouse(Point? abortPoint=null,bool allowCursorMovement=false) {return new VirtualMouse(delegate(uint m,Point p,uint b){Messages.Add(m);Points.Add(p);Buttons.Add(b);if(AfterSend!=null)AfterSend(m);},
+            public VirtualMouse Mouse(Point? abortPoint=null,bool allowCursorMovement=false,bool reduceMoveRefresh=false) {return new VirtualMouse(delegate(uint m,Point p,uint b){Messages.Add(m);Points.Add(p);Buttons.Add(b);if(AfterSend!=null)AfterSend(m);},
                 delegate{CursorReads++;return Cursor;},delegate(Point p){if(Covered)throw new InvalidOperationException("Covered");},
                 delegate{if(!Focus)throw new InvalidOperationException("Focus lost");},delegate{if(Held)throw new ControlsHeldException();},
-                delegate{Cancels++;},delegate(int ms){Time+=ms;if(AfterWait!=null)AfterWait(ms);},abortPoint,allowCursorMovement);}
+                delegate{Cancels++;},delegate(int ms){Time+=ms;if(AfterWait!=null)AfterWait(ms);},abortPoint,allowCursorMovement,reduceMoveRefresh);}
             public void Verify(){Verifies++;if(!Valid)throw new InputTargetChangedException("Stale slot",null);}
         }
         static void Check(bool ok,string message){if(!ok)throw new Exception(message);Console.WriteLine("PASS: virtual mouse "+message);}
@@ -62,8 +62,50 @@ namespace LuaActions {
                 }
             }
         }
+        static void ReducedMoveTests(){
+            var target=new Point(-500,300);var destination=new Point(-350,400);
+            foreach(bool reduced in new[]{false,true}){
+                var f=new Fixture();var mouse=f.Mouse(reduceMoveRefresh:reduced);
+                mouse.Click(target,false,0,f.Verify,CancellationToken.None,VirtualLootSpeed.Max);
+                Check(f.Messages.FindAll(m=>m==0x200).Count==(reduced?1:3)&&f.Messages.FindAll(m=>m==0x201||m==0x202).Count==2&&f.Points.TrueForAll(p=>p==target)&&f.Verifies==1,"trade click "+(reduced?"reduced":"normal")+" preserves down/up and coordinates with the expected movement count");
+                f=new Fixture();mouse=f.Mouse(reduceMoveRefresh:reduced);int checks=0;
+                mouse.Drag(target,destination,delegate{checks++;return true;},false,CancellationToken.None,VirtualLootSpeed.Max,0);
+                Check(checks==3&&f.Messages.FindAll(m=>m==0x200).Count==(reduced?4:6)&&f.Messages[f.Messages.Count-1]==0x202&&f.Points[f.Points.Count-1]==destination,"trade drag "+(reduced?"reduced":"normal")+" keeps its full movement path and releases at the destination");
+            }
+            var cancelled=new Fixture();using(var stop=new CancellationTokenSource()){
+                cancelled.AfterSend=delegate(uint message){if(message==0x201)stop.Cancel();};
+                Reject(delegate{cancelled.Mouse(reduceMoveRefresh:true).Click(target,false,0,cancelled.Verify,stop.Token,VirtualLootSpeed.Max);},"reduced movement honors cancellation after button-down");
+                Check(cancelled.Messages.Contains(0x201)&&cancelled.Messages[cancelled.Messages.Count-1]==0x202,"reduced movement releases a held button on cancellation");
+            }
+            var blocked=new Fixture {Covered=true};Reject(delegate{blocked.Mouse(reduceMoveRefresh:true).Click(target,false,0,blocked.Verify,CancellationToken.None,VirtualLootSpeed.Max);},"reduced movement retains window ownership checks");Check(blocked.Messages.Count==0,"covered reduced click sends no input");
+        }
         public static void Run() {
+            ReducedMoveTests();
             MovingCursorTests();
+            foreach(int settle in new[]{50,80}){
+                var f=new Fixture();int validates=0;
+                Check(f.Mouse().Drag(new Point(-500,300),new Point(-350,400),delegate{validates++;return true;},false,CancellationToken.None,VirtualLootSpeed.Normal,settle),"trade drag completes with "+settle+" ms before release");
+                Check(f.Time==140+settle&&validates==3&&f.Cancels==0&&f.Messages[f.Messages.Count-1]==0x202,"trade drag retains its verification and applies the "+settle+" ms pause while the button is held");
+            }
+            foreach(var speed in new[]{VirtualLootSpeed.Normal,VirtualLootSpeed.Fast,VirtualLootSpeed.Max}){
+                var f=new Fixture();int validates=0;f.Mouse().Drag(new Point(-500,300),new Point(-350,400),delegate{validates++;return true;},false,CancellationToken.None,speed,80);
+                Check(f.Time==(speed==VirtualLootSpeed.Normal?220:speed==VirtualLootSpeed.Fast?90:80)&&validates==3,speed+" trade drag preserves the full user-configured 80 ms and all three validity checks");
+            }
+            {
+                var f=new Fixture();var mouse=f.Mouse();int checks=0;
+                for(int n=0;n<6;n++)mouse.Click(new Point(-500,300),false,VerifiedInput.HoldMs(VerifiedClickKind.MaxSequenceClick),f.Verify,CancellationToken.None,VirtualLootSpeed.Max);
+                for(int n=0;n<2;n++)mouse.Drag(new Point(-500,300),new Point(-350,400),delegate{checks++;return true;},false,CancellationToken.None,VirtualLootSpeed.Max,0);
+                Check(f.Time==0&&f.Verifies==6&&checks==6,"MAX six-click/two-drag gesture has zero artificial delay and retains every target check");
+            }
+            long normalBudget=0;
+            foreach(bool experimental in new[]{false,true}){
+                var f=new Fixture();var mouse=f.Mouse();var speed=experimental?VirtualLootSpeed.Fast:VirtualLootSpeed.Normal;var kind=experimental?VerifiedClickKind.FastSequenceClick:VerifiedClickKind.SequenceClick;int dragChecks=0;
+                for(int n=0;n<6;n++)mouse.Click(new Point(-500,300),false,VerifiedInput.HoldMs(kind),f.Verify,CancellationToken.None,speed);
+                for(int n=0;n<2;n++)mouse.Drag(new Point(-500,300),new Point(-350,400),delegate{dragChecks++;return true;},false,CancellationToken.None,speed,0);
+                if(!experimental)normalBudget=f.Time;
+                Check(f.Time==(experimental?92:670)&&f.Verifies==6&&dragChecks==6,(experimental?"experimental":"normal")+" six-click/two-drag input budget is "+f.Time+" ms with checks retained");
+                if(experimental)Check(normalBudget-f.Time==578,"experimental input removes 578 ms of built-in waits per zero-delay Buy loop in the fake mouse clock");
+            }
             foreach(var lootSpeed in new[]{VirtualLootSpeed.Normal,VirtualLootSpeed.Fast,VirtualLootSpeed.Max}) {
                 var f=new Fixture();long downAt=0;bool attackRegistered=false;
                 f.AfterSend=delegate(uint message){if(message==0x204)downAt=f.Time;if(message==0x205)attackRegistered=f.Time-downAt>=15;};

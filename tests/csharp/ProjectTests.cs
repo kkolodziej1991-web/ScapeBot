@@ -12,8 +12,11 @@ namespace LuaActions {
             string root=Path.Combine(Path.GetTempPath(),"TibiaScape-Bot-project-"+Guid.NewGuid().ToString("N"));
             string data=AppPaths.Prepare(assets,Path.Combine(root,"data"));
             string route=Path.Combine(data,"scripts","starter.lua");File.WriteAllText(route,"-- private route");
+            string trade=Path.Combine(data,"trade-macros.json"),tradeBackup=trade+".bak";
+            File.WriteAllText(trade,"{\"saved-coordinate\":123,\"saved-delay\":456}");File.WriteAllText(tradeBackup,"{\"saved-coordinate\":122}");
             AppPaths.Prepare(assets,data);
             if(File.ReadAllText(route)!="-- private route"||!File.Exists(Path.Combine(data,"lib","Hunt.lua")))throw new Exception("Application preparation must preserve private routes and seed current runtime assets.");
+            if(File.ReadAllText(trade)!="{\"saved-coordinate\":123,\"saved-delay\":456}"||File.ReadAllText(tradeBackup)!="{\"saved-coordinate\":122}")throw new Exception("Updating runtime assets must preserve trade coordinates, delays and their backup.");
             using(var first=BotWorkspace.Acquire(root,"test")) {
                 string second=null;Exception failure=null;
                 var thread=new Thread(delegate(){try{using(var workspace=BotWorkspace.Acquire(root,"test"))second=workspace.Directory;}catch(Exception error){failure=error;}});
