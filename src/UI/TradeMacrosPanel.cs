@@ -149,6 +149,7 @@ namespace LuaActions {
             try{using(var client=new ClientData(selected.Pid)){
                 ClientSelection.Require(selected,client.Info.Pid,client.Player().Name);client.UiReadCancellation=token;
                 client.UiReadSafetyCheck=delegate{token.ThrowIfCancellationRequested();if(Native.StopHeld)throw new OperationCanceledException();PlayerSafety.RequireAlive(client.Player());};
+                if(!copy.ExperimentalConfirmedTrade)log("Trade backpack recovery: pickup and return checks active; up to two retries with normal drag timing. Trade clicks are not replayed.");
                 var clock=Stopwatch.StartNew();LiveSink input=null;CoinConverter coins=null;
                 while(!token.IsCancellationRequested){
                     if(Native.StopHeld)throw new OperationCanceledException();

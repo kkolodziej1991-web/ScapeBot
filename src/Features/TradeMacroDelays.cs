@@ -4,7 +4,7 @@ using System.IO;
 
 namespace LuaActions {
     public sealed class TradeMacroDelays {
-        [Category("Buy / Sell"),DisplayName("Backpack slot retry timeout (ms)"),Description("Only waits when a backpack source slot is empty before a drag. Re-reads without repeating clicks or drags. No delay when ready. Default 2000 ms; range 0-60000 ms.")]
+        [Category("Buy / Sell"),DisplayName("Backpack slot retry timeout (ms)"),Description("Waits for an empty backpack source or an unconfirmed pickup/return to update. A missed drag can retry twice with normal drag timing if the same backpack and destination remain unchanged; move observation waits at least 200 ms. No added pause when ready. Default 2000 ms; range 0-60000 ms.")]
         public int BackpackReadyTimeoutMs {get;set;}
         [Category("Buy / Sell"),DisplayName("Before returning backpack, including MAX (ms)"),Description("Shared pause before starting the return drag. Applies to Buy and Sell, including MAX. Default 50 ms; range 0-60000 ms.")]
         public int ReturnSettleMs {get;set;}

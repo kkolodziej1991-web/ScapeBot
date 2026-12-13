@@ -5,7 +5,7 @@ using System.IO;
 using System.Threading;
 
 namespace LuaActions {
-    internal static class TradeMacroTests {
+    internal static partial class TradeMacroTests {
         sealed class Port : ITradeMacroPort,ITradeContainerNavigation,ITradeBuyBurstPort,ITradeConfirmedPort {
             public bool RejectConfirmation;public int Confirmations;public Action<int> BeforeConfirmation;
             public void PrepareConfirmed(int sequence,CancellationToken token){token.ThrowIfCancellationRequested();if(RejectConfirmation)throw new InvalidOperationException("unreadable trade");}
@@ -133,6 +133,26 @@ namespace LuaActions {
             var slider=new UiWidgetSnapshot {Address=55,Id="quantityScroll",Bounds=sliderBounds,PaddingBounds=sliderBounds,Visible=true,Enabled=true};
             var thumb=new UiWidgetSnapshot {Address=56,Id="sliderButton",Bounds=new Rectangle(300,100,20,24),Visible=true,Enabled=true};slider.Children.Add(thumb);sliderTree.Children.Add(slider);
             var increment=new UiWidgetSnapshot {Address=58,Id="incrementButton",Bounds=new Rectangle(384,100,16,24),PaddingBounds=new Rectangle(384,100,16,24),Visible=true,Enabled=true};slider.Children.Add(increment);
+            sliderTree.Id="npcWindow";
+            var value=new UiWidgetSnapshot {Id="valueLabel",Visible=true};
+            slider.Children.Add(value);
+            foreach(string scenario in new[]{"100","late","blocked","replaced"}){
+                increment.Enabled=false;
+                var testSink=new Sink();
+                int reads=0;
+                var testPort=new ClientTradeMacroPort(new Client {TradeText=scenario=="100"?"100":"1"},testSink,delegate{
+                    if(++reads==2){
+                        increment.Enabled=scenario!="blocked";
+                        if(scenario=="replaced")increment.Address++;
+                    }
+                    return sliderTree;
+                },quantityShortcut:true,maximumClick:new Point(392,112),sourceWaitMs:200);
+                Action adjust=delegate{testPort.Drag(Point.Empty,Point.Empty,CancellationToken.None,0,true);};
+                if(scenario=="blocked"||scenario=="replaced")Reject(adjust,"unavailable quantity arrow stops before input");
+                else adjust();
+                Check(testSink.Maxima==(scenario=="late"?1:0)&&testSink.Clicks==0,"quantity arrow "+scenario+" avoids duplicate actions");
+            }
+            increment.Enabled=true;
             foreach(bool shortcutMax in new[]{false,true}){
                 var shortcutSink=new Sink();var shortcutPort=new ClientTradeMacroPort(new Client(),shortcutSink,delegate{return sliderTree;},maxSpeed:shortcutMax,quantityShortcut:true);
                 shortcutPort.Drag(new Point(310,110),new Point(380,110),CancellationToken.None,0,true);
@@ -227,7 +247,7 @@ namespace LuaActions {
             Check(loaded.BuyLoops==3&&loaded.BuyClicks==6&&loaded.BuyKey==settings.BuyKey&&loaded.Points[11].X==210&&loaded.ConvertPlatinum,"positions, counts, hotkeys and coin preferences survive saving");
             Check(!TradeMacrosPanel.ValidKey(System.Windows.Forms.Keys.F8)&&TradeMacrosPanel.ValidKey(System.Windows.Forms.Keys.Control|System.Windows.Forms.Keys.F1),"Stop cannot be rebound as a trade hotkey");
             CustomDelaysAndUpgrade(root);FastInput(root);
-            ConfirmedSwaps();
+            ConfirmedSwaps();ReturnRecovery();PickupRecovery();
             MacroInput();Coins();Hotkeys();
             using(var panel=new TradeMacrosPanel(root,false,delegate{return null;},delegate{})){panel.SmokeTest();Check(!panel.Active&&!panel.GoldEnabled,"new tab starts disarmed and exposes both coin options without native input");panel.CheckF3StopForTest();Check(!panel.Active,"F3 cancels only the helper and clears its queued actions; trading hotkeys are released for hunting");}
         }
@@ -278,7 +298,7 @@ namespace LuaActions {
                 var sink=new Sink();var tree=Tree();tree.Children[2].Enabled=false;
                 var port=new ClientTradeMacroPort(client,sink,delegate{return tree;},fastInput:fast,now:delegate{return now;});
                 for(int click=0;click<6;click++)port.Click(new Point(310,110),CancellationToken.None);
-                Check(sink.Clicks==6&&port.UiReads==(fast?7:12)&&sink.LastKind==(fast?VerifiedClickKind.FastSequenceClick:VerifiedClickKind.SequenceClick),(fast?"experimental":"normal")+" repeated clicks retain every press-time check with "+port.UiReads+" UI reads");
+                Check(sink.Clicks==6&&port.UiReads==7&&sink.LastKind==(fast?VerifiedClickKind.FastSequenceClick:VerifiedClickKind.SequenceClick),(fast?"experimental":"normal")+" repeated clicks retain every press-time check with "+port.UiReads+" UI reads");
                 int before=port.UiReads;port.Drag(new Point(110,110),new Point(210,110),CancellationToken.None,80);
                 Check(sink.FastDrag==fast&&port.ConfiguredWaitMs==80,"drag mode follows the checkbox while its configured 80 ms remains unchanged");
                 before=port.UiReads;port.Click(new Point(310,110),CancellationToken.None);Check(port.UiReads-before==2,"a drag clears the previous click target in "+(fast?"experimental":"normal")+" mode");
