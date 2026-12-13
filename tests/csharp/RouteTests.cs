@@ -337,6 +337,22 @@ namespace LuaActions
             Check(flowStepper.Step("RIGHT",40,CancellationToken.None,true) && flowing.Keys==2 && flowing.IssuedAt>=240 && flowing.IssuedAt<250,"next planned movement starts at settlement without adding planner time afterward or queuing keys");
             var changed=new Fixture { Duration=240, Drift=true }; var changedStep=changed.Stepper();
             var responsive=new Fixture {Duration=240};var responsiveStep=responsive.Stepper();
+            var straight=new Fixture {Duration=83};var straightStep=straight.Stepper();
+            int scans=0;
+            straightStep.RouteStillClear=delegate {scans++;return true;};
+            straightStep.Step("RIGHT",40,CancellationToken.None,true,25);
+            Check(straightStep.Step("RIGHT",40,CancellationToken.None,true,25) && scans==2 &&
+                straight.IssuedAt==85 && straight.Keys==2,"clear straight route resumes within one poll without replanning or early input");
+            straightStep.RouteStillClear=delegate {return false;};
+            Check(!straightStep.Step("RIGHT",40,CancellationToken.None,true,25) && straight.Time==125 && straight.Keys==2,
+                "new threat releases the retained route step at the first check");
+            straightStep.RouteStillClear=delegate {throw new Exception("turn retained");};
+            Check(!straightStep.Step("UP",40,CancellationToken.None,true,25) && straight.Keys==2,"turns keep the normal planning budget");
+            var longWalk=new Fixture {Duration=240};var boundedRouteStep=longWalk.Stepper();
+            boundedRouteStep.RouteStillClear=delegate {return true;};
+            boundedRouteStep.Step("RIGHT",40,CancellationToken.None,true,25);
+            Check(!boundedRouteStep.Step("RIGHT",40,CancellationToken.None,true,25) && longWalk.Time==115 && longWalk.Keys==1,
+                "clear route returns to full planning after 100 ms");
             responsiveStep.Step("RIGHT",40,CancellationToken.None,true);
             Check(!responsiveStep.Step("RIGHT",40,CancellationToken.None,true,25) && responsive.Time==40 && responsive.Keys==1 && responsiveStep.NoProgressFrom==null,
                 "combat movement returns to planning within 25 ms without a duplicate key or false blockage");

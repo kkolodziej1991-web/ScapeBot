@@ -1668,6 +1668,7 @@ end
 -- Native addresses identify this snapshot, not an item across tile reloads.
 -- Rebind only on observed tile recreation or a revisit. Match surviving exact
 -- identities first, then equal types from the bottom so a new top corpse stays new.
+local historyOverflow=__historyOverflow
 local function reconcileCorpses(s,w,now)
     s.corpseMemory=s.corpseMemory or {}; s.corpseTick=(s.corpseTick or 0)+1
     local tick=s.corpseTick; local changed=false
@@ -1804,20 +1805,22 @@ local function reconcileCorpses(s,w,now)
         if count>4096 then
             -- Preserve the existing oldest-record eviction order, including
             -- timestamp ties, whenever there actually is excess history.
-            local ordered={};count=0
-            for k,v in pairs(s.corpseMemory) do count=count+1;ordered[count]={key=k,seen=v.seen} end
-            table.sort(ordered,function(a,b) return a.seen<b.seen end)
-            for index,v in ipairs(ordered) do if now-v.seen>=3600000 or index<=count-4096 then
-                for _,i in ipairs(s.corpseMemory[v.key].items) do s.handled[identity(i)]=nil end
-                s.corpseMemory[v.key]=nil
-            end end
-        else
-            -- No ordering is needed without excess history. Avoid allocating
-            -- a table per retained entry just to discover there is no eviction.
-            for _,key in ipairs(expired) do
-                for _,i in ipairs(s.corpseMemory[key].items) do s.handled[identity(i)]=nil end
-                s.corpseMemory[key]=nil
+            local keys,total
+            if historyOverflow then keys,total=historyOverflow(s.corpseMemory,now) end
+            if keys then
+                expired=keys;count=total
+            else
+                local ordered={};count=0;expired={}
+                for k,v in pairs(s.corpseMemory) do count=count+1;ordered[count]={key=k,seen=v.seen} end
+                table.sort(ordered,function(a,b) return a.seen<b.seen end)
+                for index,v in ipairs(ordered) do
+                    if now-v.seen>=3600000 or index<=count-4096 then expired[#expired+1]=v.key end
+                end
             end
+        end
+        for _,key in ipairs(expired) do
+            for _,i in ipairs(s.corpseMemory[key].items) do s.handled[identity(i)]=nil end
+            s.corpseMemory[key]=nil
         end
         if planningWork then planningWork.historyEntries=count end
         s.handled={}
@@ -2875,10 +2878,25 @@ local function combatFirst(p,s,w,now)
         end
     end
     local range=p.attackRange or 1
+    -- Keep melee travel independent of the client's current attack selection.
+    -- Reuse the visibility scan and reachability cache, then path only to the winner.
+    local chase,otherCount=nil,0
+    local canChase=range==1 and p.priorityTargets and #p.priorityTargets>0 and now>=(s.priorityRetryAt or 0)
+        and not s.spellTarget and not s.spellFocusId and not s.stackMove and not s.corpseHold and not s.lootOwner
+        and not s.forcedStep and not s.afterStair and not s.cover
+        and (not w.lootPhase or w.lootPhase=='Idle')
     for _,c in ipairs(w.creatures) do
         if c.id==w.targetId then selected=c end
+        if canChase and c.kind=='monster' and c.z==player.z and not c.removed and c.healthPercent>0 and
+            distance(player,c)<=(p.focusPursuitRange or 3) then otherCount=otherCount+1 end
         if Hunt.matches(p,c) and c.z==player.z and not Hunt.deferred(p,s,w,c,now) and Hunt.clearShot(w,player,c) and
-            Hunt.combatReachable(p,w,c) and (not visible or distance(player,c)<distance(player,visible) or distance(player,c)==distance(player,visible) and c.id<visible.id) then visible=c end
+            Hunt.combatReachable(p,w,c) then
+            if not visible or distance(player,c)<distance(player,visible) or distance(player,c)==distance(player,visible) and c.id<visible.id then visible=c end
+            if canChase and distance(player,c)>range and Hunt.priorityMatch(p,c) then
+                local sticky=s.focus and s.focus.id or w.targetId
+                if not chase or c.id==sticky or chase.id~=sticky and distance(player,c)<distance(player,chase) then chase=c end
+            end
+        end
         if Hunt.matches(p,c) and c.z==player.z and not Hunt.deferred(p,s,w,c,now) and distance(player,c)<=range and Hunt.clearShot(w,player,c) then
             if not ready or distance(player,c)<distance(player,ready) or distance(player,c)==distance(player,ready) and c.id<ready.id then ready=c end
             if Hunt.priorityMatch(p,c) then
@@ -2888,6 +2906,40 @@ local function combatFirst(p,s,w,now)
             end
         end
     end
+    if chase and not priority and (w.targetId==0 or selected and Hunt.matches(p,selected) and selected.z==player.z) then
+        local pressure=otherCount-(distance(player,chase)<=(p.focusPursuitRange or 3) and 1 or 0)
+        if pressure>=(p.priorityMinNearby or 0) and pressure<=(p.focusPursuitMaxNearby or 0) then
+            local f=s.focus
+            if not f or f.id~=chase.id or not f.priority then
+                f={id=chase.id,name=chase.name,z=chase.z,priority=true}
+                s.focus=f;s.defensiveTargetId=nil;s.retargeting=nil
+            end
+            rememberFocus(p,s,w,now,f,chase)
+            held=chase
+            if w.targetId~=chase.id then
+                f.approachAt=f.approachAt or now
+                if now-f.approachAt<4000 then
+                    if player.walking then
+                        -- One optional adjacent attack on a long approach. Never
+                        -- retry a missed side target or walk towards it.
+                        if ready and w.targetId==0 and not f.passAttempt and distance(player,chase)>=4 and
+                            not s.selectionWatch and now>=(s.acquireRetryAt or 0) and now-s.lastAttack>=350 then
+                            f.passAttempt=true;s.lastAttack=now
+                            return {kind='key',key=p.attackKey or 'SPACE',ms=0,selectTarget=ready,selectRange=1,
+                                targetId=ready.id,combatSelection=true,fastTargets={ready.id},optionalAttack=true}
+                        end
+                        return {kind='wait',ms=5,reason='priority approach: finishing step'}
+                    end
+                    local key=Hunt.firingStep(w,chase,range,nil,diagonalWalking(p))
+                    if key and Hunt.safeApproach(p,s,w,key,now) then
+                        s.selectionWatch=nil
+                        return {kind='step',key=key,reason='closing on priority target: '..chase.name}
+                    end
+                end
+            end
+        end
+    end
+    if priority and canChase and held and held.id~=priority.id and not Hunt.priorityMatch(p,held) then held=nil end
     if held and w.targetId==held.id then s.attackAttempts=0;s.acquireRetryAt=nil;s.acquireCandidate=nil;return nil end
     if held then priority=held;ready=held end
     local active=selected and Hunt.matches(p,selected) and selected.z==player.z and not Hunt.deferred(p,s,w,selected,now) and
@@ -4106,7 +4158,10 @@ function Hunt.next(p,s,w,now)
         elseif s.floorRecovery then action.intent='floor recovery: waypoint '..s.index
         elseif s.recovery then action.intent='checkpoint recovery: waypoint '..s.index
         elseif w.targetId~=0 or visibleLivingMonster(w) then action.intent='combat movement: waypoint '..s.index
-        else action.intent='route: waypoint '..s.index end
+        else
+            action.intent='route: waypoint '..s.index
+            action.clearRoute=not action.lootDetour and not s.lootOwner and not s.corpseHold and not s.stackMove
+        end
     end
     w._selectionCandidate=nil;w._tileLookup=nil; w._shotChecks=nil; w._reachable=nil; w._reachableFields=nil;w._pathBlocked=nil
     if profiling then
@@ -4256,14 +4311,16 @@ function Hunt.run(profile)
         if action.spell and World.cast(action.spell.key,action.spell.targetId,action.spell.range) then
             Hunt.spellResult(profile,s,action.spell,World.now(),w)
         end
-        if action.kind=='step' then local sent=World.step(action.key,profile.minHealthPercent or 40,action.stairs,action.explicitRouteDiagonal,action.emergencyLava); if action.key=='F2' and not sent then s.transition=nil; bot.wait(25) end
+        if action.kind=='step' then
+            local sent=World.step(action.key,profile.minHealthPercent or 40,action.stairs,action.explicitRouteDiagonal,action.emergencyLava,action.clearRoute and group=='empty')
+            if action.key=='F2' and not sent then s.transition=nil; bot.wait(25) end
         elseif action.kind=='rightClickPlayer' then local sent=World.rightClickPlayer(); if not sent then bot.wait(25) end
         elseif action.kind=='ropeUp' then local sent=World.ropeUp(action.itemId,profile.minHealthPercent or 40); if not sent then bot.wait(25) end
         elseif action.kind=='greet' then
             if not World.greet(action.name) then bot.wait(25) end
         elseif action.kind=='key' then
             if action.selectTarget then
-                local result=World.acquireTarget(action.selectTarget,profile.view,action.selectRange or 0,action.fastTargets)
+                local result=World.acquireTarget(action.selectTarget,profile.view,action.selectRange or 0,action.fastTargets,action.optionalAttack)
                 if result then
                     local id=type(result)=='number' and result or action.selectTarget.id;local name=action.selectTarget.name
                     for _,c in ipairs(w.creatures) do if c.id==id then name=c.name;break end end

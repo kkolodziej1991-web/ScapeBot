@@ -140,7 +140,7 @@ function World.skin(corpse, view, key) return yield({'skin', corpse, view, key o
 function World.loot(corpse, view, onPass, gap, foodNames, eatFood, foodInterval, movingRightClick) return yield({'loot', corpse, view, onPass, gap, foodNames or '', eatFood or false, foodInterval or 60000, movingRightClick or false}) end
 function World.lootStack(corpse, view) return yield({'lootStack', corpse, view}) end
 function World.moveCorpse(corpse, view, destination) return yield({'moveCorpse', corpse, view, destination}) end
-function World.step(key, minHealthPercent, stairs, explicitRouteDiagonal, emergencyLava) return yield({'step', key, minHealthPercent or 40, stairs or false, explicitRouteDiagonal or false, emergencyLava or false}) end
+function World.step(key, minHealthPercent, stairs, explicitRouteDiagonal, emergencyLava, clearRoute) return yield({'step', key, minHealthPercent or 40, stairs or false, explicitRouteDiagonal or false, emergencyLava or false, clearRoute or false}) end
 function World.rightClickPlayer() return yield({'rightClickPlayer'}) end
 function World.ropeUp(itemId, minHealthPercent) return yield({'ropeUp', itemId, minHealthPercent or 40}) end
 function World.healing(enabled, key, threshold, cooldown, stopThreshold) return yield({'healing', enabled, key or '2', threshold or 50, cooldown or 1000, stopThreshold or 40}) end
@@ -151,7 +151,7 @@ function World.healthPotion(enabled,key,belowPercent,interval,priority) return y
 function World.manaPotion(enabled, key, belowMana, interval) return yield({'manaPotion', enabled, key or 'F3', belowMana or 200, interval or 1000}) end
 function World.cast(key, targetId, range) return yield({'cast', key, targetId, range}) end
 function World.selectTarget(creature, view, range) return yield({'selectTarget', creature, view, range or 0}) end
-function World.acquireTarget(creature, view, range, allowed) return yield({'acquireTarget', creature, view, range or 0, allowed}) end
+function World.acquireTarget(creature, view, range, allowed, optional) return yield({'acquireTarget', creature, view, range or 0, allowed, optional or false}) end
 function World.combatWait(ms, reason) return yield({'combatWait', ms, reason}) end
 function World.greet(name) return yield({'greet', name}) end
 function World.looterControl() return yield({'looterControl'}) end
@@ -286,7 +286,12 @@ print = bot.log
                 script.Globals.Set("__flightBefore",DynValue.NewCallback((ctx,args)=>{if(Recorder.ShouldCapture(args[3].Number))using(Measure("Diagnostics","flight recorder before planning")){try {Recorder.Begin(args[0].Table,args[1].Table,args[2].Table,args[3].Number,args[4].Boolean);}catch(Exception){}}return DynValue.Nil;}));
                 script.Globals.Set("__flightAfter",DynValue.NewCallback((ctx,args)=>{using(Measure("Diagnostics","flight recorder after planning")){try {Recorder.Complete(args[0].Table,args[1].Table);}catch(Exception){}}return DynValue.Nil;}));
             }
-            if (!String.IsNullOrEmpty(huntLibrary)) script.DoString(huntLibrary, null, "Hunt.lua");
+            if (!String.IsNullOrEmpty(huntLibrary)) {
+                script.Globals.Set("__historyOverflow", DynValue.NewCallback((ctx,args) =>
+                    CorpseHistory.Overflow(script, args[0], args[1].Number)));
+                script.DoString(huntLibrary, null, "Hunt.lua");
+                script.Globals.Set("__historyOverflow", DynValue.Nil);
+            }
             if(Profiler!=null)script.DoString(@"
 if Hunt then
  local function measured(name,fn)

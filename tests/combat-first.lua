@@ -10,6 +10,34 @@ local function fixture()
     local s=Hunt.session();s.queue={c}
     return p,s,w,enemy,c
 end
+do
+    local p,s,w,eye=fixture()
+    p.attackRange=1;p.priorityTargets={'Beholder'};p.focusPursuitMaxNearby=6;p.focusPursuitRange=3
+    eye.name='Beholder';eye.x=105;eye.y=100;s.queue={}
+    local mob={id=18,name='Skeleton',kind='monster',healthPercent=100,x=100,y=101,z=7}
+    w.creatures[2]=mob
+    local a=Hunt.next(p,s,w,100)
+    check(a.kind=='step' and a.key=='RIGHT','start walking before optional combat')
+    w.player.walking=true
+    a=Hunt.next(p,s,w,150)
+    check(a.optionalAttack and a.selectTarget==mob and s.focus.id==eye.id,'one adjacent attack retains the distant Beholder goal')
+    check(Hunt.next(p,s,w,510).kind=='wait','no repeated attack during the same approach')
+    w.player.walking=false
+    a=Hunt.next(p,s,w,520)
+    check(a.kind=='step' and a.key=='RIGHT','failed side attack does not retry or divert the route')
+    w.targetId=18
+    a=Hunt.next(p,s,w,600)
+    check(a.kind=='step' and a.key=='RIGHT' and s.focus.id==17,'keep attacking Skeleton while advancing toward Beholder')
+    eye.x=101
+    a=Hunt.next(p,s,w,700)
+    check(a.selectTarget==eye,'switch to priority immediately at melee range')
+    eye.x=105;w.targetId=0;s=Hunt.session();p.focusPursuitMaxNearby=0
+    a=Hunt.next(p,s,w,800)
+    check(a.selectTarget==mob and s.focus.id==18,'pressure cap prevents priority approach')
+    p.focusPursuitMaxNearby=6;w.creatures[2]=nil;s=Hunt.session()
+    a=Hunt.next(p,s,w,900)
+    check(a.kind=='step' and a.key=='RIGHT','empty approach advances before distant selection')
+end
 local function own(s,w,c)
     Hunt.result({loot={enabled=true}},s,{kind='loot',corpse=c},'pending',0,w)
     w.lootOwner=c.x..':'..c.y..':'..c.z..':'..c.id..':'..c.instance;w.lootPhase='AwaitingTransfer';w.lootAgeMs=100

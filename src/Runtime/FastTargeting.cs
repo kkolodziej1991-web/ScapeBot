@@ -50,6 +50,9 @@ namespace LuaActions {
         static int Nearest(WorldSnapshot w){int d=Int32.MaxValue;foreach(var c in w.Creatures)if(c.Kind=="monster"&&!c.Removed&&c.HealthPercent>0&&c.Z==w.Player.Z)d=Math.Min(d,Distance(w,c));return d;}
         static bool Eligible(WorldSnapshot w,CreatureSnapshot c,IMapData map,int range,HashSet<uint> allowed){return c!=null&&allowed.Contains(c.Id)&&c.Kind=="monster"&&!c.Removed&&c.HealthPercent>0&&c.Z==w.Player.Z&&(range==0||Distance(w,c)<=range)&&TargetSelection.ClearSight(map,w.Player,c);}
         static uint Selected(WorldSnapshot w,IMapData map,int range,HashSet<uint> allowed){foreach(var c in w.Creatures)if(c.Id==w.TargetId&&Distance(w,c)==Nearest(w)&&Eligible(w,c,map,range,allowed))return c.Id;return 0;}
+        internal static bool CanAttackOnPass(WorldSnapshot w,IMapData map,uint wanted,string name) {
+            return w.TargetId==0 && w.Player.Walking && CanAcquire(w,map,wanted,name,1,new HashSet<uint>{wanted});
+        }
         static bool CanAcquire(WorldSnapshot w,IMapData map,uint wanted,string name,int range,HashSet<uint> allowed) {
             var goal=TargetSelection.Current(w,wanted,name,w.Player.Z);
             if(!Eligible(w,goal,map,range,allowed)||Distance(w,goal)!=Nearest(w))return false;

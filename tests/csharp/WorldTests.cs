@@ -227,6 +227,22 @@ bot.log('Combat plus loot fixture: median='..samples[15]..' ms; p95='..samples[2
                 using(var stop=new CancellationTokenSource()){stop.Cancel();bool cancelled=false;try{FastTargeting.ObserveWait(40,baseline,data.World,delegate{},delegate{return time;},delegate{},stop.Token);}catch(OperationCanceledException){cancelled=true;}if(!cancelled)throw new Exception("Combat wait ignored stop.");}
                 Console.WriteLine("PASS: combat observation waits retain unchanged-scene deadlines and cancellation");
             }
+            {
+                var map=new TargetMap();var w=map.World();
+                var mob=w.Creatures[0];mob.X=w.Player.X+1;mob.Y=w.Player.Y;
+                Func<bool> eligible=()=>FastTargeting.CanAttackOnPass(w,map,mob.Id,mob.Name);
+                w.Player.Walking=true;
+                if(!eligible())throw new Exception("Adjacent attack unavailable during approach");
+                w.TargetId=99;
+                if(eligible())throw new Exception("Optional attack would replace an active target");
+                w.TargetId=0;w.Player.Walking=false;
+                if(eligible())throw new Exception("Optional attack delayed a settled step");
+                w.Player.Walking=true;mob.X++;
+                if(eligible())throw new Exception("Optional attack accepted a distant monster");
+                mob.X--;w.Creatures=new[]{mob,new CreatureSnapshot {Id=18,Kind="monster",HealthPercent=100,X=w.Player.X,Y=w.Player.Y+1,Z=w.Player.Z}};
+                if(eligible())throw new Exception("Optional attack allowed ambiguous keyboard selection");
+                Console.WriteLine("PASS: optional attacks require movement, no target and a unique adjacent monster");
+            }
             foreach(string scenario in new[]{"initial","replace","already","walking","walking-distant","blocked-nearest","wrong","timeout","tie","blocked-tie","late","late-clear","clear-timeout","changed-before-space"}) {
                 var data=new TargetMap();var input=new WindowSink();long time=0;
                 var allowed=new System.Collections.Generic.HashSet<uint> {17};

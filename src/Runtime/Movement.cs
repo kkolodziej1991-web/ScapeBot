@@ -13,6 +13,8 @@ namespace LuaActions
         readonly Action<int, CancellationToken> wait;
         internal Action<PlayerSnapshot, CancellationToken> HealthCheck;
         internal Func<PlayerSnapshot, bool> CanStep;
+        internal Func<bool> RouteStillClear;
+        string lastConfirmedDirection;
         internal Func<PlayerSnapshot, bool> RecoveryPending;
         internal Action<long,bool> ResponseObserved;
         internal Func<int> PollInterval;
@@ -66,6 +68,8 @@ namespace LuaActions
             if (minHealth < 1 || minHealth > 100) throw new ArgumentException("Invalid HP threshold.");
             long started = now(); var before = Read(minHealth, token);
             var origin = before;
+            bool continuing = RouteStillClear != null && movementKey != null && direction == lastConfirmedDirection;
+            long nextCheck = started + walkingBudgetMs;
             if(before.Walking && !settlingSince.HasValue)settlingSince=started;
             while (before.Walking)
             {
@@ -82,13 +86,18 @@ namespace LuaActions
                 // Return to Lua during combat so due spells and new threats
                 // are considered while this animation finishes. No extra key
                 // or no-progress evidence is produced by this cooperative yield.
-                if(walkingBudgetMs>0 && now()-started>=walkingBudgetMs)return false;
-                wait(PollMs, token); before = Read(minHealth, token);
+                if(walkingBudgetMs>0 && now()>=nextCheck) {
+                    if(!continuing || now()-started>=100 || !RouteStillClear())return false;
+                    nextCheck=now()+walkingBudgetMs;
+                }
+                else wait(PollMs, token);
+                before = Read(minHealth, token);
                 if (before.X != origin.X || before.Y != origin.Y || before.Z != origin.Z) {settlingSince=null;return false;}
             }
             settlingSince=null;
             if (CanStep != null && !CanStep(before)) return false;
             token.ThrowIfCancellationRequested(); sink.Check();
+            lastConfirmedDirection=null;
             if (movementKey!=null) sink.Key(movementKey, 15, token);
             else {
                 var diagonal=sink as IDiagonalActionSink;
@@ -102,7 +111,11 @@ namespace LuaActions
                 bool moved = p.X != before.X || p.Y != before.Y || p.Z != before.Z;
                 // Plan during the animation; the next call still waits for
                 // settlement before sending its one movement key.
-                if (moved && (planWhileWalking || !p.Walking)){if(ResponseObserved!=null)ResponseObserved(now()-started,true);return true;}
+                if (moved && (planWhileWalking || !p.Walking)){
+                    if(p.Z==before.Z && p.X-before.X==(direction=="RIGHT"?1:direction=="LEFT"?-1:0)
+                        && p.Y-before.Y==(direction=="DOWN"?1:direction=="UP"?-1:0))lastConfirmedDirection=direction;
+                    if(ResponseObserved!=null)ResponseObserved(now()-started,true);return true;
+                }
                 if (now() - started >= 2000)
                 {
                     // The input was sent but the map did not acknowledge a

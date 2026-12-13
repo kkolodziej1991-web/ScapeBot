@@ -121,7 +121,7 @@ for _,size in ipairs({0,512,4096,4097,4300}) do for _,expired in ipairs({false,t
  local s=Hunt.session();s.corpseMemory={};s.corpsePruneAt=0
  local original={};local ordered={}
  for i=1,size do
-  local key=(10000+i)..':10000:7';local seen=expired and i%7==0 and now-3600001 or now-(i%10)
+  local key=(10000+i)..':10000:7';local seen=expired and i%7==0 and now-3600000 or now-(i%10)
   local entry={items={{id=231,instance='g'..i}},tick=0,seen=seen}
   s.corpseMemory[key]=entry;original[key]=entry
  end
@@ -137,7 +137,21 @@ for _,size in ipairs({0,512,4096,4097,4300}) do for _,expired in ipairs({false,t
  assert(s.corpsePruneAt==now+10000,'maintenance cadence changed')
 end end
 ";
-            var input=new PreviewSink();new Runner(input,delegate{},new CaveConfig(),null,Runner.LoadHuntLibrary(root)).Run(source,CancellationToken.None);
+            var input=new PreviewSink();
+            string library=Runner.LoadHuntLibrary(root);
+            const string probe=@"
+local overflow=__historyOverflow
+overflowCalls=0
+__historyOverflow=function(memory,now)
+ local keys,count=overflow(memory,now)
+ assert(keys and count>4096)
+ overflowCalls=overflowCalls+1
+ return keys,count
+end
+";
+            new Runner(input,delegate{},new CaveConfig(),null,probe+library).Run(
+                source+"assert(overflowCalls==4 and __historyOverflow==nil)",CancellationToken.None);
+            new Runner(input,delegate{},new CaveConfig(),null,"__historyOverflow=nil\n"+library).Run(source,CancellationToken.None);
             Check(input.Keys==0&&input.Clicks==0,"history pruning retains exactly the reference records for empty, under-limit, boundary and overflow histories, with tied timestamps and expiration");
         }
     }

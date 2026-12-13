@@ -13,6 +13,13 @@ namespace LuaActions
         readonly RouteToolInput routeToolInput=new RouteToolInput();
         long nextRouteToolLog;
         PositionStepper worldStepper;
+        static bool QuietRoute(WorldSnapshot world)
+        {
+            if(world==null || world.TargetId!=0 || world.Creatures==null)return false;
+            foreach(var c in world.Creatures)
+                if(c.Kind=="monster" && !c.Removed && c.HealthPercent>0)return false;
+            return true;
+        }
         long corpseInputReadyAt;
         WorldSnapshot lastCombatObservation;
         bool SpellTargetStillSelected(uint id,int range,CancellationToken token) {
@@ -185,6 +192,15 @@ namespace LuaActions
                     sink.Key("F2",15,token); return DynValue.True;
                 }
                 PlayerSnapshot mapBlockedFrom=null;
+                bool extended=false;
+                stepper.RouteStillClear=null;
+                if(!stairs && !requestedDiagonal && !args.Get(6).Boolean && args.Get(7).Type==DataType.Boolean &&
+                    args.Get(7).Boolean && client is IWorldData && client is IMapData) {
+                    stepper.RouteStillClear=delegate {
+                        extended=true;
+                        return QuietRoute(((IWorldData)client).World());
+                    };
+                }
                 stepper.CanStep=delegate(PlayerSnapshot p) {
                     if (healing!=null && healing.BlocksMovement) return false;
                     if (expected!=null && (p.X!=expected.X || p.Y!=expected.Y || p.Z!=expected.Z)) return false;
@@ -205,14 +221,14 @@ namespace LuaActions
                     // action for diagonal chokes: only its real destination
                     // has to be walkable and unoccupied.
                     if (diagonal && !explicitRouteDiagonal && (!stepMap.Tile(p.X+dx,p.Y,p.Z).Walkable || !stepMap.Tile(p.X,p.Y+dy,p.Z).Walkable)) { mapBlockedFrom=p; return false; }
-                    foreach (var c in stepWorld.World().Creatures)
+                    var freshWorld=stepWorld.World();
+                    if(extended && !QuietRoute(freshWorld))return false;
+                    foreach (var c in freshWorld.Creatures)
                         if (!c.Removed && c.HealthPercent>0 && c.Kind!="self" && c.Z==p.Z &&
                             ((c.X==x && c.Y==y) || (diagonal && !explicitRouteDiagonal && ((c.X==p.X+dx && c.Y==p.Y) || (c.X==p.X && c.Y==p.Y+dy))))) { mapBlockedFrom=p; return false; }
                     return true;
                 };
-                // A monster can appear during a route step too. Return to the
-                // observer while the previous animation settles on every
-                // ordinary step, without queueing another movement key.
+                // Recheck threats every 25 ms even when retaining a straight route step.
                 bool advanced=stepper.Step(direction, Number(args, 3, 1, 100), token, true, !stairs ? 25 : 0);
                 if(stepper.MovementTimedOut && worldClock.ElapsedMilliseconds>=movementTimeoutReportAt) {
                     movementTimeoutReportAt=worldClock.ElapsedMilliseconds+3000;
@@ -275,6 +291,17 @@ namespace LuaActions
                 var raw=wanted.Get("id");if(raw.Type!=DataType.Number||raw.Number<1||raw.Number>UInt32.MaxValue||Math.Floor(raw.Number)!=raw.Number)throw new ArgumentException("Invalid target ID.");
                 uint id=(uint)raw.Number;var allowed=new System.Collections.Generic.HashSet<uint> {id};var list=args.Get(5).Table;
                 if(list!=null)foreach(var value in list.Values){if(value.Type!=DataType.Number||value.Number<1||value.Number>UInt32.MaxValue||Math.Floor(value.Number)!=value.Number||allowed.Count>=128)throw new ArgumentException("Invalid eligible target list.");allowed.Add((uint)value.Number);}
+                if(args.Get(6).Type==DataType.Boolean && args.Get(6).Boolean) {
+                    if(pendingTargetSelection.Active)return DynValue.False;
+                    sink.Check();token.ThrowIfCancellationRequested();
+                    var snapshot=data.World();CheckVitals(snapshot.Player,token);
+                    if(snapshot.Player.Health*100<snapshot.Player.MaxHealth*recoveryThreshold ||
+                        (healing!=null && (healing.BlocksMovement || healing.BlocksSpells)))return DynValue.False;
+                    if(FastTargeting.CanAttackOnPass(snapshot,map,id,wanted.Get("name").String))
+                        sink.Key("SPACE",15,token);
+                    // The next observation owns confirmation. No retry or click fallback.
+                    return DynValue.False;
+                }
                 if(pendingTargetSelection.Active) {
                     sink.Check();token.ThrowIfCancellationRequested();var current=data.World();CheckVitals(current.Player,token);
                     if(pendingTargetSelection.Wait(id,wanted.Get("name").String,Field(wanted,"z",0,15),current,worldClock.ElapsedMilliseconds,log))return DynValue.True;
