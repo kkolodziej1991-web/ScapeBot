@@ -6,7 +6,11 @@ using System.Threading;
 
 namespace LuaActions {
     internal static class TradeMacroTests {
-        sealed class Port : ITradeMacroPort,ITradeContainerNavigation {
+        sealed class Port : ITradeMacroPort,ITradeContainerNavigation,ITradeBuyBurstPort,ITradeConfirmedPort {
+            public bool RejectConfirmation;public int Confirmations;public Action<int> BeforeConfirmation;
+            public void PrepareConfirmed(int sequence,CancellationToken token){token.ThrowIfCancellationRequested();if(RejectConfirmation)throw new InvalidOperationException("unreadable trade");}
+            public void ConfirmedClick(Point point,int sequence,bool maximum,CancellationToken token){Confirmations++;if(BeforeConfirmation!=null)BeforeConfirmation(Confirmations);Click(point,token);}
+            public void BuyBurst(Point point,int count,int gap,CancellationToken token){Events.Add("burst "+count);for(int i=0;i<count;i++){Click(point,token);Wait(gap,token);}}
             public void Navigate(Point point,bool open,int settleMs,CancellationToken token){token.ThrowIfCancellationRequested();Events.Add((open?"open ":"return ")+point.X);}
             public readonly List<string> Events=new List<string>();public Action AfterClick,AfterQuantityDrag;
             public Size Size {get{return new Size(800,600);}}
@@ -15,7 +19,8 @@ namespace LuaActions {
             public void Drag(Point from,Point to,CancellationToken token,int settleMs=50,bool quantitySlider=false,Point? confirmAt=null){DragMayHaveStarted=false;token.ThrowIfCancellationRequested();DragMayHaveStarted=true;Events.Add((quantitySlider?"slider ":"drag ")+from.X+" "+to.X+" settle "+settleMs);if(quantitySlider&&AfterQuantityDrag!=null)AfterQuantityDrag();}
             public void Click(Point p,CancellationToken token){token.ThrowIfCancellationRequested();Events.Add("click "+p.X);if(AfterClick!=null)AfterClick();}
         }
-        sealed class Client : IClientData,IWorldData,IContainerData,IContainerUiData {
+        sealed class Client : IClientData,IWorldData,IContainerData,IContainerUiData,ITradeControlText {
+            public string TradeText="Buy";public string TradeControlText(UiWidgetSnapshot widget){return TradeText;}
             public int CoinId=3031,Count=100,UiReads,WorldReads;public string Instance="coin",BagName="backpack";
             public bool Walking,Threat,Hidden,Covered,Transient,FullBackpack;public uint Target;public double Health=100;
             public Action BeforeUi;public Rectangle SlotBounds=new Rectangle(200,100,32,32);
@@ -30,13 +35,17 @@ namespace LuaActions {
                 w.Slots.Add(new ContainerUiSlot {Slot=0,ItemId=CoinId,Count=Count,Bounds=SlotBounds,IdentityMatched=true,Visible=!Hidden,Unobstructed=!Covered});result.Windows.Add(w);return result;
             }
         }
-        sealed class Sink : IWindowActionSink,IVerifiedClickSink,ITradeMacroDragSink {
+        sealed class Sink : IWindowActionSink,IVerifiedClickSink,ITradeMacroDragSink,ITradeQuantityShortcutSink,ITradeBuyBurstSink {
+            public int Bursts;
+            public void BuyBurst(Point point,int count,int gap,Action verify,CancellationToken token){if(Control)throw new Exception("Ctrl leaked into queued clicks");if(Before!=null)Before();verify();Bursts++;Clicks+=count;}
+            public bool Control;public int Maxima;
+            public void SetMaximum(Point point,Action verify,CancellationToken token){WindowKeyboard.ControlScope(up=>Control=!up,delegate{verify();Maxima++;Last=point;},Check,token);}
             public int Clicks,Drags,Down;public Action Before,AfterDown,AfterDrag,AfterClick;public Point Last;public VerifiedClickKind LastKind;public bool FastDrag;
             public Size ClientSize {get{return new Size(800,600);}}public bool CanVerifyClicks {get{return true;}}
             public void Check(){}public bool TryCancelWalk(){return true;}
             public void Key(string key,int hold,CancellationToken token){throw new Exception("Unexpected helper key input.");}
             public void Click(int x,int y,string button,CancellationToken token){throw new Exception("Unverified helper click.");}
-            public void ClickVerified(Point point,VerifiedClickKind kind,Action verify,CancellationToken token){if(Before!=null)Before();token.ThrowIfCancellationRequested();verify();token.ThrowIfCancellationRequested();LastKind=kind;Last=point;Down++;Clicks++;if(AfterClick!=null)AfterClick();}
+            public void ClickVerified(Point point,VerifiedClickKind kind,Action verify,CancellationToken token){if(Control)throw new Exception("Ctrl leaked into a normal click");if(Before!=null)Before();token.ThrowIfCancellationRequested();verify();token.ThrowIfCancellationRequested();LastKind=kind;Last=point;Down++;Clicks++;if(AfterClick!=null)AfterClick();}
             public bool MaxDrag;public int DragSettle;
             public bool DragTrade(Point from,Point to,int settleMs,Func<bool> verify,CancellationToken token,bool fastInput=false,bool maxSpeed=false){MaxDrag=maxSpeed;DragSettle=settleMs;token.ThrowIfCancellationRequested();if(!verify())return false;Down++;if(AfterDown!=null)AfterDown();if(!verify())return false;FastDrag=fastInput;Drags++;if(AfterDrag!=null)AfterDrag();return true;}
         }
@@ -44,6 +53,38 @@ namespace LuaActions {
         static void Check(bool ok,string message){if(!ok)throw new Exception(message);Console.WriteLine("PASS: trade/coins "+message);}
         static void Reject(Action action,string message){bool caught=false;try{action();}catch(InvalidOperationException){caught=true;}Check(caught,message);}
         public static void Run(string root){
+            bool scoped=false;
+            try{Native.WithOwnedTradeControl(delegate{scoped=true;throw new OperationCanceledException();});}catch(OperationCanceledException){}
+            Native.WithOwnedTradeControl(delegate{if(!scoped)throw new Exception("Owned Ctrl scope did not execute.");});
+            Reject(delegate{Native.WithOwnedTradeControl(delegate{Native.WithOwnedTradeControl(delegate{});});},"nested owned Ctrl is rejected without sending keyboard input");
+            Native.WithOwnedTradeControl(delegate{});
+            Check(scoped,"owned Ctrl permission is cleared after cancellation and nested-scope failure");
+            foreach(int sequence in new[]{1,2}){
+                var strict=Config();strict.ExperimentalConfirmedTrade=true;strict.ExperimentalQueuedBuy=true;strict.BuyLoops=1;strict.BuyClicks=4;
+                var strictPort=new Port();new TradeMacroEngine(strictPort,strict).Run(sequence,CancellationToken.None);
+                Check(strictPort.Confirmations==4&&!strictPort.Events.Exists(e=>e.StartsWith("burst ")),"confirmed Buy/Sell overrides queued bursts and confirms every click");
+                var rejected=new Port {RejectConfirmation=true};Reject(delegate{new TradeMacroEngine(rejected,strict).Run(sequence,CancellationToken.None);},"confirmed trade preflight fails before backpack input");
+                Check(rejected.Events.Count==0,"failed confirmed preflight sends no clicks or drags");
+                var copied=strict.Copy();Check(copied.ExperimentalConfirmedTrade&&copied.Points[0].Point==strict.Points[0].Point,"confirmed mode survives serialization and preserves coordinates");
+                var uncertain=new Port {BeforeConfirmation=delegate(int n){if(n==2)throw new InvalidOperationException("uncertain transaction");}};
+                var uncertainEngine=new TradeMacroEngine(uncertain,strict);int completed=0;
+                Reject(delegate{uncertainEngine.Run(sequence,CancellationToken.None,delegate{completed++;});},"uncertain second transaction stops the sequence");
+                Check(uncertainEngine.NeedsReturn&&uncertain.Events.FindAll(e=>e.StartsWith("drag ")).Count==1&&completed==0,"uncertain trades do not return the backpack, advance loops or report completion");
+            }
+            var queuedSettings=Config();queuedSettings.ExperimentalQueuedBuy=true;queuedSettings.BuyLoops=2;queuedSettings.BuyClicks=4;
+            var queuedPort=new Port();new TradeMacroEngine(queuedPort,queuedSettings).Run(1,CancellationToken.None);
+            Check(queuedPort.Events.FindAll(e=>e=="burst 4").Count==2&&queuedPort.Events.FindAll(e=>e=="click 120").Count==8,"Buy bursts use the saved click count once per backpack");
+            queuedPort=new Port();new TradeMacroEngine(queuedPort,queuedSettings).Run(2,CancellationToken.None);
+            Check(!queuedPort.Events.Exists(e=>e.StartsWith("burst "))&&queuedPort.Events.FindAll(e=>e=="click 120").Count==8,"Sell stays sequential when queued Buy is enabled");
+            var controlEvents=new System.Collections.Generic.List<string>();
+            WindowKeyboard.ControlScope(up=>controlEvents.Add(up?"up":"down"),()=>controlEvents.Add("click"),delegate{},CancellationToken.None);
+            Check(String.Join(",",controlEvents.ToArray())=="down,click,up","Ctrl wraps only the maximum-quantity click");
+            using(var controlCancel=new CancellationTokenSource()){
+                controlEvents.Clear();bool cancelled=false;try{WindowKeyboard.ControlScope(up=>controlEvents.Add(up?"up":"down"),delegate{controlCancel.Cancel();controlCancel.Token.ThrowIfCancellationRequested();},delegate{},controlCancel.Token);}catch(OperationCanceledException){cancelled=true;}
+                Check(cancelled&&controlEvents.Count==2&&controlEvents[1]=="up","Stop releases Ctrl before returning to the sequence");
+            }
+            int failedReleases=0;bool fatalRelease=false;try{WindowKeyboard.ControlScope(delegate(bool up){if(up){failedReleases++;throw new InvalidOperationException("release timeout");}},delegate{},delegate{},CancellationToken.None);}catch(TradeModifierReleaseException){fatalRelease=true;}
+            Check(fatalRelease&&failedReleases==2,"an unconfirmed Ctrl release stops further helper input");
             var outerSettings=Config();outerSettings.ContainerSequenceEnabled=true;outerSettings.ContainerCount=7;outerSettings.BuyLoops=2;
             for(int i=0;i<21;i++)outerSettings.ContainerPoints[i]=new TradeMacroPoint {X=300+i,Y=200};
             var outerPort=new Port();new TradeMacroEngine(outerPort,outerSettings).RunContainers(1,CancellationToken.None);
@@ -91,6 +132,25 @@ namespace LuaActions {
             var sliderTree=Tree();var sliderBounds=new Rectangle(300,100,100,24);
             var slider=new UiWidgetSnapshot {Address=55,Id="quantityScroll",Bounds=sliderBounds,PaddingBounds=sliderBounds,Visible=true,Enabled=true};
             var thumb=new UiWidgetSnapshot {Address=56,Id="sliderButton",Bounds=new Rectangle(300,100,20,24),Visible=true,Enabled=true};slider.Children.Add(thumb);sliderTree.Children.Add(slider);
+            var increment=new UiWidgetSnapshot {Address=58,Id="incrementButton",Bounds=new Rectangle(384,100,16,24),PaddingBounds=new Rectangle(384,100,16,24),Visible=true,Enabled=true};slider.Children.Add(increment);
+            foreach(bool shortcutMax in new[]{false,true}){
+                var shortcutSink=new Sink();var shortcutPort=new ClientTradeMacroPort(new Client(),shortcutSink,delegate{return sliderTree;},maxSpeed:shortcutMax,quantityShortcut:true);
+                shortcutPort.Drag(new Point(310,110),new Point(380,110),CancellationToken.None,0,true);
+                shortcutPort.Click(new Point(392,112),CancellationToken.None);
+                Check(shortcutSink.Maxima==1&&shortcutSink.Drags==0&&!shortcutSink.Control&&shortcutSink.Clicks==1,"quantity shortcut replaces only the slider drag and releases Ctrl before the next click in "+(shortcutMax?"MAX":"normal"));
+            }
+            foreach(bool ctrl in new[]{false,true}){
+                var customTree=Tree();customTree.Id="npcWindow";
+                customTree.Children.Add(new UiWidgetSnapshot {Address=91,Id="maximumToggle",Bounds=new Rectangle(500,100,24,24),Visible=true,Enabled=true});
+                var customSink=new Sink();var customPort=new ClientTradeMacroPort(new Client(),customSink,delegate{return customTree;},quantityShortcut:true,maximumClick:new Point(510,110),maximumClickControl:ctrl);
+                customPort.Drag(new Point(-1,-1),new Point(-1,-1),CancellationToken.None,0,true);
+                Check(customSink.Last==new Point(510,110)&&customSink.Drags==0&&customSink.Maxima==(ctrl?1:0)&&customSink.Clicks==(ctrl?0:1)&&!customSink.Control,"saved maximum click uses its own position with "+(ctrl?"Ctrl":"plain left click"));
+                var wrongPort=new ClientTradeMacroPort(new Client(),customSink,delegate{return customTree;},quantityShortcut:true,maximumClick:new Point(310,110),maximumClickControl:ctrl);
+                Reject(delegate{wrongPort.Drag(Point.Empty,Point.Empty,CancellationToken.None,0,true);},"maximum click refuses the Buy/Sell button");
+            }
+            var customSettings=Config();customSettings.SetBuyQuantityMaximum=true;customSettings.MaximumClickPoint=new TradeMacroPoint {X=510,Y=110};customSettings.MaximumClickControl=false;
+            customSettings.RequireSequence(1,new Size(800,600));var customCopy=customSettings.Copy();
+            Check(customCopy.MaximumClickPoint.X==510&&!customCopy.MaximumClickControl&&customCopy.Points[2].X==120,"saved maximum click needs no slider points and preserves existing coordinates");
             var sliderSink=new Sink();sliderSink.AfterDown=delegate{thumb.Bounds.Offset(70,0);};
             var sliderPort=new ClientTradeMacroPort(new Client(),sliderSink,delegate{return sliderTree;});
             sliderPort.Drag(new Point(310,110),new Point(380,110),CancellationToken.None,0,true);
@@ -144,6 +204,10 @@ namespace LuaActions {
             using(var panel=new TradeMacrosPanel(buyQuantityDirectory,true,delegate{return null;},delegate{}))panel.EnableBuyQuantityForTest();
             var buyQuantitySaved=TradeMacroSettings.Load(buyQuantityDirectory);
             Check(buyQuantitySaved.SetBuyQuantityMaximum&&!buyQuantitySaved.SetSellQuantityMaximum&&buyQuantitySaved.SellQuantityPoint.X==310&&buyQuantitySaved.SellQuantityEndPoint.X==350&&buyQuantitySaved.Points[2].X==120,"Buy quantity checkbox persists with the existing slider and trade coordinates");
+            buyQuantitySaved.ExperimentalQuantityShortcut=false;buyQuantitySaved.Save(buyQuantityDirectory);
+            using(var panel=new TradeMacrosPanel(buyQuantityDirectory,true,delegate{return null;},delegate{}))panel.EnableQuantityShortcutForTest();
+            var shortcutSaved=TradeMacroSettings.Load(buyQuantityDirectory);
+            Check(shortcutSaved.ExperimentalQuantityShortcut&&shortcutSaved.Points[2].X==120&&shortcutSaved.SellQuantityPoint.X==310&&shortcutSaved.BuyClicks==buyQuantitySaved.BuyClicks,"Ctrl shortcut persists without replacing coordinates or click counts");
             var sellBatch=Config();sellBatch.BuyLoops=4;port=new Port();engine=new TradeMacroEngine(port,sellBatch);progress=between=0;
             engine.Run(2,CancellationToken.None,delegate(int n,int total){if(total!=4||n!=progress+1)throw new Exception("Sell progress lost its shared loop count.");progress=n;},delegate{if(engine.NeedsReturn)throw new Exception("Sell advanced before returning the backpack.");between++;});
             Check(progress==4&&between==4&&port.Events.FindAll(e=>e.StartsWith("drag ")).Count==8&&port.Events.FindAll(e=>e.StartsWith("click ")).Count==24&&!engine.NeedsReturn,"the saved Buy/Sell loop count repeats the complete Sell sequence and reports each returned backpack");
@@ -249,11 +313,10 @@ namespace LuaActions {
             new TradeMacroEngine(rawPort,rawConfig).Run(2,CancellationToken.None);
             Check(rawSink.Drags==80&&rawSink.Clicks==240&&rawPort.UiReads==0&&rawPort.ConfiguredWaitMs==0,"MAX completes all 20 Buy and 20 Sell loops with no client reads or configured waits");
             Check(rawConfig.Delays.BuyStartMs==80&&rawConfig.Delays.BuyEndMs==150,"MAX execution preserves original configured pauses");
-            string directory=Path.Combine(root,"trade-fast-checkbox-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);var config=Config();config.Delays.BuyStartMs=123;config.Delays.BuyTakeDragMs=87;config.Save(directory);
+            string directory=Path.Combine(root,"trade-fast-checkbox-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);var config=Config();config.ExperimentalMaxSpeed=true;config.ExperimentalReducedMouseMoves=true;config.ConfirmBackpackSwaps=true;config.Delays.BuyStartMs=123;config.Delays.BuyTakeDragMs=87;config.Save(directory);
             using(var panel=new TradeMacrosPanel(directory,true,delegate{return null;},delegate{}))panel.EnableFastInputForTest();
-            using(var panel=new TradeMacrosPanel(directory,true,delegate{return null;},delegate{}))panel.EnableMaxSpeedForTest();
-            using(var panel=new TradeMacrosPanel(directory,true,delegate{return null;},delegate{}))panel.EnableReducedMovesForTest();
-            var saved=TradeMacroSettings.Load(directory);Check(saved.ExperimentalReducedMouseMoves&&!new TradeMacroSettings().ExperimentalReducedMouseMoves,"reduced mouse messages is opt-in and saved with the existing profile");Check(saved.ExperimentalMaxSpeed&&!new TradeMacroSettings().ExperimentalMaxSpeed,"MAX checkbox persists and is off for new profiles");Check(saved.ExperimentalFastInput&&saved.Points[0].X==100&&saved.Points[11].X==210&&saved.Delays.BuyStartMs==123&&saved.Delays.BuyTakeDragMs==87,"the checkbox saves experimental speed without altering coordinates or custom delays");
+            using(var panel=new TradeMacrosPanel(directory,true,delegate{return null;},delegate{}))panel.EnableQueuedBuyForTest();
+            var saved=TradeMacroSettings.Load(directory);Check(saved.ExperimentalQueuedBuy&&!new TradeMacroSettings().ExperimentalQueuedBuy,"queued Buy is opt-in and persists");Check(!saved.ExperimentalMaxSpeed&&!saved.ExperimentalReducedMouseMoves&&!saved.ConfirmBackpackSwaps,"removed modes stay disabled when the profile is saved");Check(saved.ExperimentalFastInput&&saved.Points[0].X==100&&saved.Points[11].X==210&&saved.Delays.BuyStartMs==123&&saved.Delays.BuyTakeDragMs==87,"the checkbox saves experimental speed without altering coordinates or custom delays");
         }
         static UiWidgetSnapshot Tree(){
             var root=new UiWidgetSnapshot {Address=1,Id="root",Bounds=new Rectangle(0,0,800,600),PaddingBounds=new Rectangle(0,0,800,600),Visible=true,Enabled=true};
@@ -263,6 +326,10 @@ namespace LuaActions {
             root.Children.Add(new UiWidgetSnapshot {Address=5,Id="consoleTextEdit",Visible=false,Enabled=true});return root;
         }
         static void MacroInput(){
+            var burstClient=new Client();var burstSink=new Sink();var burstTree=Tree();var burstPort=new ClientTradeMacroPort(burstClient,burstSink,delegate{return burstTree;});
+            burstPort.BuyBurst(new Point(310,110),4,1,CancellationToken.None);
+            Check(burstSink.Bursts==1&&burstSink.Clicks==4&&burstPort.ConfiguredWaitMs==4,"queued Buy verifies the button and preserves the configured click gap");
+            burstClient.TradeText="Sell";Reject(delegate{burstPort.BuyBurst(new Point(310,110),4,1,CancellationToken.None);},"queued Buy rejects the Sell tab");Check(burstSink.Clicks==4,"wrong tab queues no extra clicks");
             var client=new Client();var sink=new Sink();var tree=Tree();var port=new ClientTradeMacroPort(client,sink,delegate{return tree;});port.Click(new Point(310,110),CancellationToken.None);port.Drag(new Point(110,110),new Point(210,110),CancellationToken.None);
             Check(sink.Clicks==1&&sink.Drags==1,"trade input uses verified clicks and guarded item drags");
             tree=Tree();sink=new Sink();tree.Children[2].Id="sellAllButton";tree.Children[2].Enabled=false;port=new ClientTradeMacroPort(client,sink,delegate{return tree;});
@@ -312,6 +379,18 @@ namespace LuaActions {
             port=new ClientTradeMacroPort(client,sink,delegate{if(++sourceReads==3)tree.Children[0].ItemId=2854;return tree;});
             port.Drag(new Point(110,110),new Point(210,110),CancellationToken.None);
             Check(sink.Drags==1&&sourceReads>=3,"a delayed backpack source update is retried before sending exactly one drag");
+            client=new Client();sink=new Sink();tree=Tree();tree.Children[0].ItemId=0;var slowSource=System.Diagnostics.Stopwatch.StartNew();
+            port=new ClientTradeMacroPort(client,sink,delegate{if(slowSource.ElapsedMilliseconds>=650)tree.Children[0].ItemId=2854;return tree;});
+            port.Drag(new Point(110,110),new Point(210,110),CancellationToken.None,0);
+            Check(sink.Drags==1&&sink.Down==1&&slowSource.ElapsedMilliseconds>=650,"a source update slower than the old 500 ms limit resumes with exactly one drag");
+            client=new Client();sink=new Sink();tree=Tree();tree.Children[0].ItemId=0;string timeoutMessage=null;
+            port=new ClientTradeMacroPort(client,sink,delegate{return tree;},sourceWaitMs:40);
+            try{port.Drag(new Point(110,110),new Point(210,110),CancellationToken.None,0);}catch(InvalidOperationException e){timeoutMessage=e.Message;}
+            Check(timeoutMessage!=null&&timeoutMessage.Contains("current loop was not skipped")&&sink.Down==0&&sink.Clicks==0&&!port.DragMayHaveStarted,"persistent empty source times out without skipping, clicking or dragging");
+            client=new Client();sink=new Sink();tree=Tree();sink.AfterDown=delegate{tree.Children[0].ItemId=0;};
+            port=new ClientTradeMacroPort(client,sink,delegate{return tree;});
+            Reject(delegate{port.Drag(new Point(110,110),new Point(210,110),CancellationToken.None,0);},"an empty source after mouse-down is not replayed");Check(sink.Down==1&&sink.Drags==0,"an uncertain started drag is never retried");
+            Check(new TradeMacroSettings().Copy().Delays.BackpackReadyTimeoutMs==2000,"source retry timeout defaults to 2 seconds and survives serialization");
             using(var cancel=new CancellationTokenSource()){
                 sink=new Sink();tree=Tree();tree.Children[0].ItemId=0;
                 port=new ClientTradeMacroPort(client,sink,delegate{cancel.Cancel();return tree;});bool cancelled=false;
@@ -349,6 +428,12 @@ namespace LuaActions {
             Check(!TradeMacrosPanel.ValidKey(System.Windows.Forms.Keys.F3)&&TradeMacrosPanel.ValidKey(System.Windows.Forms.Keys.Control|System.Windows.Forms.Keys.F3),"plain F3 cannot start trading while existing modified F3 bindings remain valid");
         }
         static void ConfirmedSwaps(){
+            var retryTree=Tree();retryTree.Children[0].ItemId=0;retryTree.Children[0].ItemAddress=0;
+            int retryReads=0;var retrySink=new Sink();
+            retrySink.AfterDrag=delegate{retryTree.Children[0].ItemId=0;retryTree.Children[0].ItemAddress=0;retryTree.Children[1].ItemId=2854;retryTree.Children[1].ItemAddress=22;};
+            var retryPort=new ClientTradeMacroPort(new Client(),retrySink,delegate{if(++retryReads==3){retryTree.Children[0].ItemId=2854;retryTree.Children[0].ItemAddress=22;}return retryTree;},confirmBackpackSwaps:true);
+            retryPort.Drag(new Point(110,110),new Point(210,110),CancellationToken.None,0);
+            Check(retryReads>=4&&retrySink.Drags==1,"strict confirmation retains the empty-source wait and sends a single drag after the slot updates");
             foreach(bool maximum in new[]{false,true}){
                 var tree=Tree();tree.Children[1].ItemId=2854;tree.Children[1].ItemAddress=33;
                 var sink=new Sink();

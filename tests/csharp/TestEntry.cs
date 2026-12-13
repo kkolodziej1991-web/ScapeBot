@@ -6,7 +6,7 @@ namespace LuaActions {
             try {
                 string root=AppDomain.CurrentDomain.BaseDirectory;string mode=args.Length==0?"All":args[0];
                 if(mode=="UI"){App.SmokeTest(root);return 0;}
-                if(mode=="Trade"){TradeMacroTests.Run(root);return 0;}
+                if(mode=="Trade"){TradeConfirmationTests.Run();TradeBuyBurstTests.Run();TradeMacroTests.Run(root);return 0;}
                 if(mode=="Packing"){BackpackRebuildTests.Run();VialSellingTests.Run();VialPackingTests.Run();VialPackingTests.Smoke(root);return 0;}
                 if(mode=="Performance"){WorldTests.Benchmark(root);return 0;}
                 if(mode=="Profiling"){RuntimeProfilerTests.Run();RuntimeProfilerIntegrationTests.Run();PlanningProfileTests.Run();PlanningProfileTests.Integration(root);RuntimeProfilerIntegrationTests.VisualDemand(root);RuntimeProfileStore.Test(root);return 0;}
@@ -28,7 +28,7 @@ namespace LuaActions {
                 RuntimeProfilerTests.Run();RuntimeProfilerIntegrationTests.Run();RuntimeProfilerPanel.Test();RuntimeProfileStore.Test(root);
                 PlanningProfileTests.Run();PlanningProfileTests.Integration(root);
                 MovingLootTests.Tests(root);
-                TradeMacroTests.Run(root);
+                TradeConfirmationTests.Run();TradeBuyBurstTests.Run();TradeMacroTests.Run(root);
                 BufferedRuntimeLogTests.Run();MainForm.DiagnosticsUiTest(root);RuntimeProfilerIntegrationTests.VisualDemand(root);
                 ObservationTests.Run();GameplayToolsTests.Run(root);FlightRecorderTests.Run(root);NativeActionTests.Run(root);RoutePlannerTests.Run(root);
                 BackpackLootTests.Run();CorpseLearningTests.Run();ContainerUiTests.Run();ClientItemNamesTests.Run();LootCatalogTests.Run(root);

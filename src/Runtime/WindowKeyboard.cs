@@ -32,5 +32,19 @@ namespace LuaActions {
                     throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"The game window did not acknowledge a keyboard message.");
             },check,ms=>ActionWaitScope.Wait(ms,token,"window keyboard hold"),token);
         }
+        internal static void ControlScope(Action<bool> send,Action action,Action check,CancellationToken token){
+            check();token.ThrowIfCancellationRequested();
+            try{send(false);token.ThrowIfCancellationRequested();check();action();}
+            finally{try{send(true);}catch(Exception first){try{send(true);}catch(Exception second){throw new TradeModifierReleaseException("Ctrl release was not acknowledged. Helper stopped. Press and release Ctrl in the game before other actions.",new AggregateException(first,second));}}}
+            token.ThrowIfCancellationRequested();check();
+        }
+        internal static void WithControl(IntPtr window,int pid,Action action,Action check,CancellationToken token){
+            ControlScope(delegate(bool up){
+                if(!Native.Matches(window,pid)){if(up)return;throw new InvalidOperationException("The selected game process changed.");}
+                UIntPtr result;uint flags=Flags(17,up,MapVirtualKey(17,0));
+                if(SendMessageTimeout(window,up?0x101u:0x100u,new UIntPtr(17u),new IntPtr(unchecked((int)flags)),2,250,out result)==IntPtr.Zero)throw new InvalidOperationException("Game window did not acknowledge Ctrl "+(up?"release":"press")+".");
+            },action,check,token);
+        }
     }
+    internal sealed class TradeModifierReleaseException : InvalidOperationException {public TradeModifierReleaseException(string message,Exception inner):base(message,inner){}}
 }

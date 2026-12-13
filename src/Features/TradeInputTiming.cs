@@ -25,9 +25,9 @@ namespace LuaActions {
         }
         public void Dispose(){if(disposed)return;elapsed=Math.Max(0,clock()-started);current=previous;disposed=true;}
         string Milliseconds(long ticks){return (ticks*1000.0/frequency).ToString("F3",CultureInfo.InvariantCulture);}
-        internal string Report(){
+        internal string Report(string heading="Trade MAX breakdown"){
             string[] names={"move messages","button messages","window checks","ownership checks","controls checks"};
-            var result=new StringBuilder("Trade MAX breakdown: elapsed="+Milliseconds(disposed?elapsed:clock()-started)+" ms");long measured=0;
+            var result=new StringBuilder(heading+": elapsed="+Milliseconds(disposed?elapsed:clock()-started)+" ms");long measured=0;
             for(int i=0;i<names.Length;i++){
                 measured+=Ticks[i];result.Append("; "+names[i]+"="+Counts[i]+" / "+Milliseconds(Ticks[i])+" ms (avg "+(Counts[i]==0?"0.000":(Ticks[i]*1000.0/frequency/Counts[i]).ToString("F3",CultureInfo.InvariantCulture))+", max "+Milliseconds(MaxTicks[i])+")");
             }

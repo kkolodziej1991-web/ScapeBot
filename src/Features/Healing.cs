@@ -151,7 +151,7 @@ namespace LuaActions
             return true;
         }
         static ContainerUiSlot FindRuneSlot(ContainerUiWindow window,RuneHealingSettings rune) {
-            if(window==null || window.Container==null || window.CorpseCandidate || !window.IdentityMatched || window.Container.ItemId!=rune.RuneContainerType || !Name(window.Container.Name,rune.RuneContainerName) || window.Container.FirstIndex!=0)return null;
+            if(window==null || window.Container==null || window.CorpseCandidate || !window.IdentityMatched)return null;
             ContainerUiSlot replacement=null;
             foreach(var slot in window.Slots) {
                 if(slot.ItemId!=rune.RuneItemId || !slot.IdentityMatched || !slot.Visible || !slot.Unobstructed || slot.Bounds.Width<12 || slot.Bounds.Height<12)continue;
@@ -169,7 +169,7 @@ namespace LuaActions
             if(snapshot==null)throw new InvalidOperationException("Containerdaten sind nicht verfuegbar.");
             var found=new List<ContainerUiWindow>();var slots=new List<ContainerUiSlot>();
             foreach(var w in snapshot.Windows) {
-                if(w.Container==null || w.CorpseCandidate || !w.IdentityMatched || w.Container.FirstIndex!=0)continue;
+                if(w.Container==null || w.CorpseCandidate || !w.IdentityMatched)continue;
                 foreach(var s in w.Slots)if(s.Bounds.Contains(cursor) && s.ItemId>0 && s.IdentityMatched && s.Visible && s.Unobstructed) {found.Add(w);slots.Add(s);}
             }
             if(found.Count!=1)throw new InvalidOperationException("F10: Maus auf eine eindeutig erkannte, sichtbare Heilrune in einem offenen Rucksack setzen.");
@@ -185,10 +185,10 @@ namespace LuaActions
             if(snapshot.ClientBounds.Size!=new Size(Width,Height))throw new InvalidOperationException("Fenstergroesse geaendert: Rune mit F10 neu aufnehmen.");
             ContainerUiWindow hinted=null;foreach(var w in snapshot.Windows)if(w.Container!=null && w.Container.Id==RuneContainerId && Usable(w,this))hinted=w;
             if(hinted!=null)return AdoptRuneSlot(hinted);
-            var matches=new List<ContainerUiWindow>();
-            foreach(var w in snapshot.Windows)if(Usable(w,this))matches.Add(w);
-            if(matches.Count!=1)throw new InvalidOperationException(matches.Count==0 ? "Keine eindeutig zugeordnete, sichtbare und unverdeckte Rune des gespeicherten Typs im offenen Runenrucksack gefunden." : "Heilrunen-Rucksack ist mehrfach offen und deshalb nicht eindeutig.");
-            return AdoptRuneSlot(matches[0]);
+            ContainerUiWindow replacement=null;
+            foreach(var w in snapshot.Windows)if(Usable(w,this)&&(replacement==null||w.Container.Id<replacement.Container.Id))replacement=w;
+            if(replacement==null)throw new InvalidOperationException("Keine sichtbare, unverdeckte Rune des gespeicherten Typs in den offenen Rucksaecken gefunden.");
+            return AdoptRuneSlot(replacement);
         }
         Point ResolveSelf(IClientData client) {
             if(!AutoSelf)return new Point(SelfX,SelfY);

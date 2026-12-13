@@ -16,6 +16,8 @@ namespace LuaActions {
         public bool SetSellQuantityMaximum;
         public TradeMacroPoint SellQuantityPoint=new TradeMacroPoint();
         public TradeMacroPoint SellQuantityEndPoint=new TradeMacroPoint();
+        public TradeMacroPoint MaximumClickPoint=new TradeMacroPoint();
+        public bool MaximumClickControl=true;
         public bool ContainerSequenceEnabled;
         public int ContainerCount=7,ContainerSettleMs=300;
         public TradeMacroPoint[] ContainerPoints=CreateContainerPoints();
@@ -25,6 +27,9 @@ namespace LuaActions {
         public bool ExperimentalFastInput;
         public bool ExperimentalFewerReads;
         public bool ExperimentalMaxSpeed;
+        public bool ExperimentalQuantityShortcut=true;
+        public bool ExperimentalQueuedBuy;
+        public bool ExperimentalConfirmedTrade;
         public bool ConfirmBackpackSwaps=true;
         public bool ExperimentalReducedMouseMoves;
         public TradeMacroPoint[] Points=EmptyPoints();
@@ -47,6 +52,7 @@ namespace LuaActions {
             if(result==null)throw new InvalidDataException("Invalid trade macro settings.");result.Validate();return result;
         }
         public void Validate(){
+            if(MaximumClickPoint==null||MaximumClickPoint.X < -1||MaximumClickPoint.Y < -1||MaximumClickPoint.X>32767||MaximumClickPoint.Y>32767)throw new InvalidDataException("Invalid maximum-quantity click point.");
             if(Width<0||Height<0||Width>16384||Height>16384||BuyLoops<1||BuyLoops>100||BuyClicks<1||BuyClicks>100||Points==null||Points.Length!=12)throw new InvalidDataException("Invalid trade macro settings.");
             foreach(var p in Points)if(p==null||p.X < -1||p.Y < -1||p.X>32767||p.Y>32767)throw new InvalidDataException("Invalid trade macro point.");
             if(SellQuantityPoint==null||SellQuantityPoint.X < -1||SellQuantityPoint.Y < -1||SellQuantityPoint.X>32767||SellQuantityPoint.Y>32767)throw new InvalidDataException("Invalid Sell quantity point.");
@@ -70,6 +76,10 @@ namespace LuaActions {
             int[] required=sequence==1 ? new[]{0,1,2,3,4} : new[]{5,6,2,10,11};
             foreach(int index in required)if(!new Rectangle(Point.Empty,size).Contains(Points[index].Point))throw new InvalidOperationException("Record all points for the selected sequence, including the shared Buy/Sell button.");
             bool needsQuantity=sequence==1?SetBuyQuantityMaximum:SetSellQuantityMaximum;
+            if(needsQuantity&&ExperimentalQuantityShortcut&&(MaximumClickPoint.X>=0||MaximumClickPoint.Y>=0)){
+                if(!new Rectangle(Point.Empty,size).Contains(MaximumClickPoint.Point))throw new InvalidOperationException("Record the maximum-quantity click point inside the game window.");
+                return;
+            }
             if(needsQuantity&&(!new Rectangle(Point.Empty,size).Contains(SellQuantityPoint.Point)||!new Rectangle(Point.Empty,size).Contains(SellQuantityEndPoint.Point)||SellQuantityEndPoint.X<=SellQuantityPoint.X||SellQuantityEndPoint.Y!=SellQuantityPoint.Y))throw new InvalidOperationException("Record the Buy/Sell quantity slider handle at 1 and its right endpoint on the same horizontal line.");
         }
         internal void ImportAhk(Rectangle client,Rectangle window){
@@ -87,6 +97,11 @@ namespace LuaActions {
         void Click(Point point,CancellationToken token);
     }
     internal interface ITradeContainerNavigation {void Navigate(Point point,bool open,int settleMs,CancellationToken token);}
+    internal interface ITradeQuantityShortcutSink {void SetMaximum(Point point,Action verify,CancellationToken token);}
+    internal interface ITradeBuyBurstPort {void BuyBurst(Point point,int count,int gap,CancellationToken token);}
+    internal interface ITradeBuyBurstSink {void BuyBurst(Point point,int count,int gap,Action verify,CancellationToken token);}
+    internal interface ITradeControlText {string TradeControlText(UiWidgetSnapshot widget);}
+    internal interface ITradeConfirmedPort {void PrepareConfirmed(int sequence,CancellationToken token);void ConfirmedClick(Point point,int sequence,bool maximum,CancellationToken token);}
     internal interface ITradeMacroDragSink {
         bool DragTrade(Point from,Point to,int settleMs,Func<bool> verify,CancellationToken token,bool fastInput=false,bool maxSpeed=false);
     }
@@ -114,6 +129,11 @@ namespace LuaActions {
         void RequireNavigationPoint(TradeMacroPoint point){if(!new Rectangle(Point.Empty,port.Size).Contains(point.Point))throw new InvalidOperationException("Record every selected container and the return click before starting.");}
         public void Run(int sequence,CancellationToken token,Action<int,int> progress=null,Action<CancellationToken> betweenLoops=null){
             settings.RequireSequence(sequence,port.Size);var p=settings.Points;var d=settings.Delays;
+            if(settings.ExperimentalConfirmedTrade){
+                var confirmed=port as ITradeConfirmedPort;
+                if(confirmed==null)throw new InvalidOperationException("Confirmed trade is unavailable for this input backend.");
+                confirmed.PrepareConfirmed(sequence,token);
+            }
             // Keep the existing saved field name; its value now applies to both sequences.
             int loops=settings.BuyLoops;
             for(int n=0;n<loops;n++){
@@ -129,9 +149,12 @@ namespace LuaActions {
                         CurrentAction=prefix+"set Buy quantity to maximum";
                         port.Drag(settings.SellQuantityPoint.Point,settings.SellQuantityEndPoint.Point,token,0,true);
                     }
-                    for(int click=0;click<settings.BuyClicks;click++){
+                    if(settings.ExperimentalQueuedBuy&&!settings.ExperimentalConfirmedTrade){
+                        var burst=port as ITradeBuyBurstPort;if(burst==null)throw new InvalidOperationException("Queued Buy is unavailable for this input backend.");
+                        CurrentAction=prefix+"queued Buy burst";burst.BuyBurst(p[2].Point,settings.BuyClicks,d.BuyClickGapMs,token);
+                    }else for(int click=0;click<settings.BuyClicks;click++){
                         CurrentAction=prefix+"purchase click "+(click+1)+"/"+settings.BuyClicks;
-                        port.Click(p[2].Point,token);port.Wait(d.BuyClickGapMs,token);
+                        TradeClick(p[2].Point,sequence,token);port.Wait(d.BuyClickGapMs,token);
                     }
                     CurrentAction=prefix+"return backpack";
                     port.Wait(d.BuyBeforeReturnMs,token);
@@ -144,7 +167,7 @@ namespace LuaActions {
                     }
                     for(int click=0;click<settings.BuyClicks;click++){
                         CurrentAction=prefix+"sell click "+(click+1)+"/"+settings.BuyClicks;
-                        port.Click(p[2].Point,token);port.Wait(d.BuyClickGapMs,token);
+                        TradeClick(p[2].Point,sequence,token);port.Wait(d.BuyClickGapMs,token);
                     }
                     CurrentAction=prefix+"return backpack";
                     if(d.ReturnSettleMs>0)port.Wait(d.ReturnSettleMs,token,true);
@@ -154,14 +177,23 @@ namespace LuaActions {
                 if(betweenLoops!=null)betweenLoops(token);
             }
         }
+        void TradeClick(Point point,int sequence,CancellationToken token){
+            if(!settings.ExperimentalConfirmedTrade){port.Click(point,token);return;}
+            var confirmed=port as ITradeConfirmedPort;
+            if(confirmed==null)throw new InvalidOperationException("Confirmed trade is unavailable for this input backend.");
+            confirmed.ConfirmedClick(point,sequence,sequence==1?settings.SetBuyQuantityMaximum:settings.SetSellQuantityMaximum,token);
+        }
     }
-    internal sealed class ClientTradeMacroPort : ITradeMacroPort,ITradeContainerNavigation {
+    internal sealed class ClientTradeMacroPort : ITradeMacroPort,ITradeContainerNavigation,ITradeBuyBurstPort,ITradeConfirmedPort {
         readonly IClientData client;readonly IWindowActionSink sink;readonly Func<UiWidgetSnapshot> read;readonly Action<string> log;
         readonly bool fastInput,fewerReads,maxSpeed,confirmBackpackSwaps;readonly Func<long> now;
         sealed class CachedTarget {public UiWidgetSnapshot Target;public long At;}
         readonly System.Collections.Generic.Dictionary<Point,CachedTarget> targets=new System.Collections.Generic.Dictionary<Point,CachedTarget>();
         readonly System.Collections.Generic.HashSet<long> completedBackpacks=new System.Collections.Generic.HashSet<long>();
         long activeBackpack;
+        readonly bool quantityShortcut;UiWidgetSnapshot quantityTree;
+        readonly Point? maximumClick;readonly bool maximumClickControl;
+        readonly int sourceWaitMs;
         UiWidgetSnapshot recentClick;Point recentPoint;long recentAt,uiTicks;
         public int UiReads {get;private set;}
         public int ClicksSent {get;private set;}
@@ -170,8 +202,35 @@ namespace LuaActions {
         public long UiReadMilliseconds {get{return uiTicks*1000/Stopwatch.Frequency;}}
         public Size Size {get{return sink.ClientSize;}}
         public bool DragMayHaveStarted {get;private set;}
-        public ClientTradeMacroPort(IClientData client,IWindowActionSink sink,Func<UiWidgetSnapshot> read,Action<string> log=null,bool fastInput=false,Func<long> now=null,bool fewerReads=false,bool maxSpeed=false,bool confirmBackpackSwaps=false){this.confirmBackpackSwaps=confirmBackpackSwaps;this.maxSpeed=maxSpeed;this.fewerReads=fewerReads||maxSpeed;this.client=client;this.sink=sink;this.read=read;this.log=log??delegate{};this.fastInput=fastInput||maxSpeed;this.now=now??delegate{return Environment.TickCount;};}
+        public void PrepareConfirmed(int sequence,CancellationToken token){
+            token.ThrowIfCancellationRequested();Check();var data=client as ClientData;
+            if(data==null)throw new InvalidOperationException("Confirmed trade requires the live NPC state reader.");
+            var view=ReadTrade(data,new System.Collections.Generic.HashSet<int>());
+            if(view.TradeText!=(sequence==1?"Buy":"Sell")||view.SelectedId<=0||!VialTradeView.EmptyName(view.SelectedName)||view.Money<0||view.UnitPrice<=0)
+                throw new InvalidOperationException("Confirmed trade: select an empty vial on the correct NPC tab with readable price and gold before starting. No backpack moved.");
+            log("Experimental confirmed trade: strict swap identity and one outstanding transaction; queued Buy overridden. Existing delays retained. Closed backpack contents are not audited.");
+        }
+        public void ConfirmedClick(Point point,int sequence,bool maximum,CancellationToken token){
+            var data=client as ClientData;
+            if(data==null)throw new InvalidOperationException("Confirmed trade requires the live NPC state reader.");
+            var origin=Check();var ids=new System.Collections.Generic.HashSet<int>();
+            Func<VialTradeView> snapshot=delegate{token.ThrowIfCancellationRequested();var player=Check();if(player.X!=origin.X||player.Y!=origin.Y||player.Z!=origin.Z)throw new InputTargetChangedException("Player moved during confirmed trade.",null);return ReadTrade(data,ids);};
+            TradeConfirmation.Send(snapshot,delegate(VialTradeView before){
+                RequireTradePoint(before,point);
+                VerifiedInput.Send(sink,point,fastInput?VerifiedClickKind.FastSequenceClick:VerifiedClickKind.SequenceClick,delegate{
+                    var current=snapshot();TradeConfirmation.RequireUnchanged(before,current,sequence,maximum);RequireTradePoint(current,point);
+                },token);ClicksSent++;
+            },sequence,token,log,maximum:maximum);
+        }
+        internal static void RequireTradePoint(VialTradeView view,Point point){
+            if(view==null||view.Root==null||view.Window==null||view.Trade==null||!view.Window.Visible||!view.Trade.Visible||!view.Trade.Enabled||view.Trade.Id!="tradeButton"||!view.Window.Bounds.Contains(view.Trade.Bounds)||!view.Trade.Bounds.Contains(point))
+                throw new InvalidOperationException("Confirmed trade: saved Buy/Sell point must be on the visible enabled NPC trade button. No trade click sent.");
+            if(!ContainsTradeWidget(view.Trade,view.Root.Hit(point)))throw new InvalidOperationException("Confirmed trade: NPC trade button is covered or the saved point targets another control. No trade click sent.");
+        }
+        static bool ContainsTradeWidget(UiWidgetSnapshot parent,UiWidgetSnapshot hit){if(hit==null)return false;if(parent==hit)return true;foreach(var child in parent.Children)if(ContainsTradeWidget(child,hit))return true;return false;}
+        public ClientTradeMacroPort(IClientData client,IWindowActionSink sink,Func<UiWidgetSnapshot> read,Action<string> log=null,bool fastInput=false,Func<long> now=null,bool fewerReads=false,bool maxSpeed=false,bool confirmBackpackSwaps=false,bool quantityShortcut=false,int sourceWaitMs=2000,Point? maximumClick=null,bool maximumClickControl=true){if(sourceWaitMs<0||sourceWaitMs>60000)throw new ArgumentOutOfRangeException("sourceWaitMs");this.maximumClick=maximumClick;this.maximumClickControl=maximumClickControl;this.sourceWaitMs=sourceWaitMs;this.quantityShortcut=quantityShortcut;this.confirmBackpackSwaps=confirmBackpackSwaps;this.maxSpeed=maxSpeed;this.fewerReads=fewerReads||maxSpeed;this.client=client;this.sink=sink;this.read=read;this.log=log??delegate{};this.fastInput=fastInput||maxSpeed;this.now=now??delegate{return Environment.TickCount;};}
         UiWidgetSnapshot ReadUi(){long started=Stopwatch.GetTimestamp();try{UiReads++;return read();}finally{uiTicks+=Stopwatch.GetTimestamp()-started;}}
+        VialTradeView ReadTrade(ClientData data,System.Collections.Generic.HashSet<int> ids){long started=Stopwatch.GetTimestamp();try{UiReads++;return data.VialTrade(ids);}finally{uiTicks+=Stopwatch.GetTimestamp()-started;}}
         PlayerSnapshot Check(){sink.Check();var p=client.Player();PlayerSafety.RequireAlive(p);if(p.Walking||p.Health*100/p.MaxHealth<50)throw new InvalidOperationException("Stand still with sufficient HP while trading.");return p;}
         public void Wait(int ms,CancellationToken token,bool applyInMax=false){
             token.ThrowIfCancellationRequested();sink.Check();if(maxSpeed&&!applyInMax)return;
@@ -249,10 +308,11 @@ namespace LuaActions {
             if(disabled)log("Trade: normal click sent to visible disabled control '"+target.Id+"' at "+point.X+", "+point.Y+"; continuing the configured sequence.");
         }
         public void Drag(Point from,Point to,CancellationToken token,int settleMs=50,bool quantitySlider=false,Point? confirmAt=null){
+            if(quantitySlider&&quantityShortcut){QuantityMaximum(from,token);return;}
             recentClick=null;DragMayHaveStarted=false;token.ThrowIfCancellationRequested();
             Point arrival=confirmAt??to;
             UiWidgetSnapshot expectedSource=null,expectedDestination=null;
-            if(confirmBackpackSwaps&&!quantitySlider){
+            if(confirmBackpackSwaps&&!quantitySlider&&maxSpeed){
                 CheckRawPoint(from,token);CheckRawPoint(to,token);
                 CheckRawPoint(arrival,token);
                 var before=ReadUi();expectedSource=Target(before,from,true,"Backpack swap source");
@@ -280,11 +340,22 @@ namespace LuaActions {
                 if(p.X!=origin.X||p.Y!=origin.Y||p.Z!=origin.Z)throw new InputTargetChangedException("Player moved while waiting for the backpack.",null);
                 tree=ReadUi();
                 try{source=quantitySlider?SliderTarget(tree,from):Target(tree,from,true,"Drag source");break;}
-                catch(EmptySourceException){
-                    if(ready.ElapsedMilliseconds>=500)throw;
-                    if(!waiting){log("Trade: waiting up to 500 ms for the backpack source slot to update; no drag sent.");waiting=true;}
+                catch(EmptySourceException e){
+                    if(ready.ElapsedMilliseconds>=sourceWaitMs)throw new EmptySourceException(e.Message+" Source remained empty after "+ready.ElapsedMilliseconds+" ms; current loop was not skipped and no drag was sent.");
+                    if(!waiting){log("Trade: waiting up to "+sourceWaitMs+" ms for the backpack source slot to update; no drag sent.");waiting=true;}
                     if(token.WaitHandle.WaitOne(20))token.ThrowIfCancellationRequested();
                 }
+            }
+            if(waiting)log("Trade: backpack source became available after "+ready.ElapsedMilliseconds+" ms; continuing the same loop with one drag.");
+            if(confirmBackpackSwaps&&!quantitySlider){
+                expectedSource=source;
+                expectedDestination=Target(tree,arrival,false,"Backpack arrival / take-back slot");
+                if(expectedSource.ItemAddress==0||!expectedDestination.IsItem||expectedDestination.Virtual||expectedSource.ItemAddress==expectedDestination.ItemAddress)
+                    throw new InvalidOperationException("Backpack swap needs two distinct visible inventory slots with a readable source item.");
+                if(activeBackpack==0&&completedBackpacks.Contains(expectedSource.ItemAddress))
+                    throw new InvalidOperationException("This backpack was already processed in the current container. Check the pickup and return coordinates.");
+                if(activeBackpack!=0&&expectedSource.ItemAddress!=activeBackpack)
+                    throw new InvalidOperationException("The return coordinate does not contain the backpack used for this loop. Check the backpack positions before continuing.");
             }
             var destination=quantitySlider?SliderTarget(tree,to):Target(tree,to,false,"Drop target");
             if(quantitySlider&&source.Address!=destination.Address)throw new InvalidOperationException("Both quantity points must belong to the same slider.");
@@ -300,10 +371,50 @@ namespace LuaActions {
             DragsSent++;
             if(expectedSource!=null)ConfirmSwap(from,arrival,expectedSource,expectedDestination,token);
         }
+        public void BuyBurst(Point point,int count,int gap,CancellationToken token){
+            Check();var target=Target(ReadUi(),point,false,"Queued Buy button",true);
+            var text=client as ITradeControlText;var capability=sink as ITradeBuyBurstSink;
+            if(text==null||capability==null||target.Id!="tradeButton")throw new InvalidOperationException("Queued Buy requires the visible NPC Buy button.");
+            var clock=Stopwatch.StartNew();
+            capability.BuyBurst(point,count,gap,delegate{
+                Check();var fresh=Target(ReadUi(),point,false,"Queued Buy button",true);
+                if(fresh.Address!=target.Address||fresh.Id!=target.Id||fresh.Bounds!=target.Bounds||text.TradeControlText(fresh)!="Buy")throw new InputTargetChangedException("Queued Buy target changed or the NPC Buy tab is not selected.",null);
+            },token);
+            ClicksSent+=count;ConfiguredWaitMs+=(long)gap*count;
+            log("Queued Buy: "+count+" clicks; at most "+TradeBuyBurst.Limit+" outstanding; window delivery/drain="+clock.ElapsedMilliseconds+" ms. Not server acknowledgement.");
+        }
+        void QuantityMaximum(Point savedSlider,CancellationToken token){
+            if(maximumClick.HasValue){
+                var customPoint=maximumClick.Value;token.ThrowIfCancellationRequested();Check();
+                var target=MaximumClickTarget(ReadUi(),customPoint);
+                Action verify=delegate{token.ThrowIfCancellationRequested();Check();var actual=MaximumClickTarget(ReadUi(),customPoint);if(actual.Address!=target.Address||actual.Id!=target.Id||actual.Bounds!=target.Bounds)throw new InputTargetChangedException("Maximum-quantity click target changed.",null);};
+                if(maximumClickControl){var modifier=sink as ITradeQuantityShortcutSink;if(modifier==null)throw new InvalidOperationException("Scoped Ctrl quantity shortcut is unavailable for this input backend.");modifier.SetMaximum(customPoint,verify,token);}
+                else VerifiedInput.Send(sink,customPoint,fastInput?VerifiedClickKind.FastSequenceClick:VerifiedClickKind.SequenceClick,verify,token);
+                ClicksSent++;return;
+            }
+            var capability=sink as ITradeQuantityShortcutSink;if(capability==null)throw new InvalidOperationException("Scoped Ctrl quantity shortcut is unavailable for this input backend.");
+            if(quantityTree==null)quantityTree=ReadUi();bool found;var slider=SliderAncestor(quantityTree,quantityTree.Hit(savedSlider),out found);var arrow=slider==null?null:slider.Child("incrementButton");
+            if(arrow==null||!arrow.Visible)throw new InvalidOperationException("Keep the NPC quantity slider visible and record its normal slider points.");
+            var point=new Point(arrow.Bounds.Left+arrow.Bounds.Width/2,arrow.Bounds.Top+arrow.Bounds.Height/2);
+            capability.SetMaximum(point,delegate{
+                Check();var root=ReadUi();var actual=Target(root,point,false,"Maximum quantity shortcut",true);
+                if(actual.Id!="incrementButton"||actual.Address!=arrow.Address||actual.Bounds!=arrow.Bounds)throw new InputTargetChangedException("Quantity arrow changed; Ctrl is released before stopping.",null);
+            },token);ClicksSent++;
+        }
+        static UiWidgetSnapshot MaximumClickTarget(UiWidgetSnapshot root,Point point){
+            var windows=new System.Collections.Generic.List<UiWidgetSnapshot>();root.Find("npcWindow",windows);
+            if(windows.Count!=1||!windows[0].Bounds.Contains(point))throw new InvalidOperationException("Maximum-quantity click must be inside the visible NPC trade window.");
+            var hit=root.Hit(point);
+            if(hit==null||!ContainsTradeWidget(windows[0],hit))throw new InvalidOperationException("Maximum-quantity click is covered or outside NPC Trade.");
+            var target=Target(root,point,false,"Maximum-quantity click");
+            if(target.IsItem||target.Id=="tradeButton"||target.Id=="sellAllButton")throw new InvalidOperationException("Maximum-quantity click cannot target an item or the NPC Buy/Sell/All button.");
+            return target;
+        }
         void ConfirmSwap(Point from,Point to,UiWidgetSnapshot source,UiWidgetSnapshot destination,CancellationToken token){
             var elapsed=Stopwatch.StartNew();UiWidgetSnapshot currentSource=null,currentDestination=null;
             while(true){
                 CheckRawPoint(from,token);CheckRawPoint(to,token);
+                if(!maxSpeed)Check();
                 var tree=ReadUi();
                 currentSource=Target(tree,from,false,"Backpack return/source slot");
                 currentDestination=Target(tree,to,false,"Backpack swap destination");
@@ -322,11 +433,14 @@ namespace LuaActions {
             }
         }
         public void Navigate(Point point,bool open,int settleMs,CancellationToken token){
+            if(confirmBackpackSwaps&&activeBackpack!=0)throw new InvalidOperationException("Return the active backpack before navigating to another container.");
+            quantityTree=null;
             CheckRawPoint(point,token);
             VerifiedInput.Send(sink,point,open?VerifiedClickKind.ContainerOpen:VerifiedClickKind.SequenceClick,delegate{CheckRawPoint(point,token);},token);
             ClicksSent++;
             // Container contents must arrive before the coordinate macro starts, including in MAX.
             for(int left=settleMs;left>0;left-=10){token.ThrowIfCancellationRequested();sink.Check();if(token.WaitHandle.WaitOne(Math.Min(left,10)))token.ThrowIfCancellationRequested();}
+            if(confirmBackpackSwaps)completedBackpacks.Clear();
         }
         // MAX is an explicit coordinate macro: no client/player/UI reads or acknowledgement polling.
         // Keep cancellation, OS window guards and client-coordinate bounds on the ordered input path.

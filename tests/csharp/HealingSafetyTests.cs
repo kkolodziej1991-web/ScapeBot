@@ -242,7 +242,17 @@ namespace LuaActions
             dynamicFixture.Events.Clear();dynamicFixture.BeforeClickPress=delegate(VerifiedClickKind kind){if(kind==VerifiedClickKind.RuneUse)dynamicFixture.Ui.Windows[0].Slots[2].Bounds.Offset(-34,0);};
             Check(!dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None) && dynamicFixture.Events.Count==0 && dynamicFixture.TargetId==17,"rune slot movement during positioning cancels before mouse-down and preserves attack focus");
             dynamicFixture.BeforeClickPress=null;dynamicFixture.Ui.Windows.Add(RuneWindow(8,500));dynamicRune.RuneContainerId=99;
-            Check(!dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None) && dynamicFixture.Events.Count==0,"ambiguous matching rune backpacks never produce a click");
+            Check(dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None) && dynamicRune.RuneContainerId==7,"multiple rune backpacks select the lowest available window ID consistently");
+            dynamicFixture.Events.Clear();dynamicFixture.Ui.Windows[0].Container.ItemId=2853;dynamicFixture.Ui.Windows[0].Container.Name="Bag";
+            Check(dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None)&&dynamicRune.RuneContainerId==7,"recorded healing rune works in a different backpack type and name");
+            dynamicFixture.Events.Clear();dynamicFixture.Ui.Windows[0].Slots[2].ItemId=0;
+            Check(dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None)&&dynamicRune.RuneContainerId==8&&dynamicFixture.Events[0]=="right:583,115","depleted backpack falls back to another open backpack without recapturing");
+            dynamicFixture.Events.Clear();dynamicFixture.Ui.Windows[0].Slots[2].ItemId=3160;
+            Check(dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None)&&dynamicRune.RuneContainerId==8,"current usable rune backpack stays preferred when another becomes available");
+            dynamicFixture.Events.Clear();dynamicFixture.Ui.Windows[1].Container.Name="dead cyclops";
+            Check(dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None)&&dynamicRune.RuneContainerId==7,"rune search excludes corpse windows while considering all open backpacks");
+            dynamicFixture.Events.Clear();dynamicFixture.Ui.Windows[0].Slots[2].Unobstructed=false;
+            Check(!dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None)&&dynamicFixture.Events.Count==0,"covered rune and corpse alternatives produce no input");
             dynamicFixture.BeforeClickPress=null;dynamicFixture.Ui.Windows.Clear();var replacementWindow=RuneWindow(5,620);dynamicFixture.Ui.Windows.Add(replacementWindow);
             replacementWindow.Slots[2].ItemId=0;replacementWindow.Slots[0].ItemId=3160;dynamicRune=DynamicRune();dynamicGuard=new RuneGuardSink(dynamicFixture,delegate{return dynamicRune;},delegate{});dynamicFixture.Events.Clear();
             Check(dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None)&&dynamicRune.RuneSlot==0&&dynamicFixture.Events[0]=="right:635,115","depleted saved rune slot adopts another visible rune in the assigned backpack");

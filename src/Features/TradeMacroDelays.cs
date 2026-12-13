@@ -4,6 +4,8 @@ using System.IO;
 
 namespace LuaActions {
     public sealed class TradeMacroDelays {
+        [Category("Buy / Sell"),DisplayName("Backpack slot retry timeout (ms)"),Description("Only waits when a backpack source slot is empty before a drag. Re-reads without repeating clicks or drags. No delay when ready. Default 2000 ms; range 0-60000 ms.")]
+        public int BackpackReadyTimeoutMs {get;set;}
         [Category("Buy / Sell"),DisplayName("Before returning backpack, including MAX (ms)"),Description("Shared pause before starting the return drag. Applies to Buy and Sell, including MAX. Default 50 ms; range 0-60000 ms.")]
         public int ReturnSettleMs {get;set;}
         [Category("Buy / F1"),DisplayName("1. Before taking backpack (ms)"),Description("Pause at the start of each Buy loop. Range: 0-60000 ms.")]
@@ -37,6 +39,7 @@ namespace LuaActions {
         [Category("Sell / F2"),DisplayName("8. After returning backpack (ms)"),Description("Optional final pause. Zero retains the original Sell behavior. Range: 0-60000 ms.")]
         public int SellEndMs {get;set;}
         public TradeMacroDelays(){
+            BackpackReadyTimeoutMs=2000;
             ReturnSettleMs=50;
             BuyStartMs=BuyTakeDragMs=BuyBeforeReturnMs=BuyReturnDragMs=80;BuyAfterTakeMs=100;BuyClickGapMs=40;BuyEndMs=150;
             SellStartMs=SellTakeDragMs=SellReturnDragMs=50;SellAfterTakeMs=SellAfterClick3Ms=100;SellAfterClick1Ms=60;SellAfterClick2Ms=40;

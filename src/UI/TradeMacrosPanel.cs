@@ -14,11 +14,12 @@ namespace LuaActions {
         readonly CheckBox platinum=new CheckBox {Text="Also convert 100 platinum coins to crystal (every 5 Sell loops)",AutoSize=true};
         readonly CheckBox fastInput=new CheckBox {Text="Experimental fast input (keeps configured delays)",AutoSize=true};
         readonly CheckBox fewerReads=new CheckBox {Text="Experimental: fewer UI reads",AutoSize=true};
-        readonly CheckBox maxSpeed=new CheckBox {Text="Experimental MAX speed",AutoSize=true};
-        readonly CheckBox confirmSwaps=new CheckBox {Text="Confirm backpack swaps",AutoSize=true,Checked=true};
-        readonly CheckBox reducedMoves=new CheckBox {Text="Experimental MAX: fewer mouse-position messages",AutoSize=true};
-        readonly CheckBox buyQuantity=new CheckBox {Text="Before Buy batch: drag quantity to maximum (100)",AutoSize=true};
-        readonly CheckBox sellQuantity=new CheckBox {Text="Before Sell: drag quantity slider to maximum (100)",AutoSize=true};
+        readonly CheckBox confirmedTrade=new CheckBox {Text="Experimental: confirm each trade and backpack swap (strict)",AutoSize=true};
+        readonly CheckBox queuedBuy=new CheckBox {Text="Experimental: queued Buy clicks (up to 4 per burst)",AutoSize=true};
+        readonly CheckBox buyQuantity=new CheckBox {Text="Before Buy batch: set quantity to maximum (100)",AutoSize=true};
+        readonly CheckBox sellQuantity=new CheckBox {Text="Before Sell: set quantity to maximum (100)",AutoSize=true};
+        readonly CheckBox quantityShortcut=new CheckBox {Text="Use maximum-quantity click instead of dragging the slider",AutoSize=true};
+        readonly CheckBox maximumControl=new CheckBox {Text="Hold Ctrl for the saved maximum-quantity click",AutoSize=true};
         readonly CheckBox containerSequence=new CheckBox {Text="Process multiple containers",AutoSize=true};
         readonly NumericUpDown containerCount=new NumericUpDown {Minimum=1,Maximum=20,Value=7,Width=60};
         readonly NumericUpDown containerSettle=new NumericUpDown {Minimum=50,Maximum=10000,Value=300,Width=80};
@@ -27,6 +28,7 @@ namespace LuaActions {
             if(row<VisiblePointIndices.Length)return PointNames[VisiblePointIndices[row]];
             if(row==9)return "Buy / Sell: quantity slider handle at 1";
             if(row==10)return "Buy / Sell: quantity slider right endpoint";
+            if(row==32)return "Buy / Sell: maximum quantity click (optional)";
             if(row==31)return "Containers: return / up (left click)";
             return "Container "+(row-10)+" (right click)";
         }
@@ -34,6 +36,7 @@ namespace LuaActions {
             if(row<VisiblePointIndices.Length)return settings.Points[VisiblePointIndices[row]];
             if(row==9)return settings.SellQuantityPoint;
             if(row==10)return settings.SellQuantityEndPoint;
+            if(row==32)return settings.MaximumClickPoint;
             return settings.ContainerPoints[row-11];
         }
         readonly ToolTip tips=new ToolTip {AutoPopDelay=12000,InitialDelay=350};
@@ -59,13 +62,13 @@ namespace LuaActions {
         public bool Busy {get{return busy;}}
         public TradeMacrosPanel(string root,bool persist,Func<GameChoice> game,Action<string> log){
             this.root=root;this.persist=persist;this.game=game;this.log=log;Dock=DockStyle.Fill;
-            try{settings=persist?TradeMacroSettings.Load(root):new TradeMacroSettings();}catch(Exception e){settings=new TradeMacroSettings();settingsReadError="Could not read saved trade settings. Existing files are preserved; editing and activation are disabled: "+e.Message;log(settingsReadError);}
+            try{settings=persist?TradeMacroSettings.Load(root):new TradeMacroSettings();settings.ExperimentalMaxSpeed=false;settings.ConfirmBackpackSwaps=false;settings.ExperimentalReducedMouseMoves=false;}catch(Exception e){settings=new TradeMacroSettings();settingsReadError="Could not read saved trade settings. Existing files are preserved; editing and activation are disabled: "+e.Message;log(settingsReadError);}
             var flow=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoScroll=true,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(10)};Controls.Add(flow);
             flow.Controls.Add(new Label {AutoSize=true,MaximumSize=new Size(740,0),Text="F1 buys, F2 sells, F3 stops this helper. F8 is the emergency stop. All clicks and drags use virtual mouse input in the selected, focused game window. Trading hotkeys are released during a hunt; coin conversion can run during quiet moments."});
             flow.Controls.Add(activate);
             var keys=new FlowLayoutPanel {AutoSize=true};keys.Controls.Add(new Label {Text="Buy hotkey",AutoSize=true,Padding=new Padding(0,5,0,0)});keys.Controls.Add(buyKey);keys.Controls.Add(new Label {Text="Sell hotkey",AutoSize=true,Padding=new Padding(0,5,0,0)});keys.Controls.Add(sellKey);flow.Controls.Add(keys);
             var counts=new FlowLayoutPanel {AutoSize=true};counts.Controls.Add(new Label {Text="Buy / Sell loops",AutoSize=true,Padding=new Padding(0,5,0,0)});counts.Controls.Add(loops);counts.Controls.Add(new Label {Text="Buy / Sell clicks per loop",AutoSize=true,Padding=new Padding(0,5,0,0)});counts.Controls.Add(clicks);flow.Controls.Add(counts);flow.Controls.Add(buyQuantity);tips.SetToolTip(buyQuantity,"Once per backpack, before all repeated purchase clicks, drag the saved quantity slider from 1 to its right endpoint. Uses the shared Buy/Sell slider coordinates, including in MAX. The shop determines the maximum, normally 100.");flow.Controls.Add(sellQuantity);tips.SetToolTip(sellQuantity,"Capture the centre of the quantity slider handle while it shows 1, then capture its rightmost position just before the right arrow. The helper drags between these points once per Sell backpack before repeated trade clicks. The shop determines the maximum, normally 100.");
-            flow.Controls.Add(maxSpeed);flow.Controls.Add(confirmSwaps);tips.SetToolTip(confirmSwaps,"Checks item identity before and after each backpack drag, including MAX. Waits up to 2 seconds for the swap to arrive. Stops instead of silently buying into the wrong backpack. Adds UI reads at backpack transitions.");flow.Controls.Add(reducedMoves);tips.SetToolTip(reducedMoves,"Only affects MAX Buy/Sell. Omits repeated mouse-position refreshes before button-down/up; each click still positions once and drags retain their movement path. Real cursor activity may cause wrong targets. Disable to restore the previous behavior. Coin clicks are unchanged.");tips.SetToolTip(maxSpeed,"Runs saved Buy/Sell coordinates with minimal delays. The shared Before returning backpack pause still applies in MAX. Confirm backpack swaps checks identities before and after each backpack move. Purchase clicks use saved coordinates. Platinum conversion runs after every five Sell backpacks. F3 and window guards remain active.");flow.Controls.Add(fastInput);flow.Controls.Add(fewerReads);tips.SetToolTip(fewerReads,"Reuse button references for up to 2 seconds. Every press still checks the live target. Keeps configured delays and backpack checks.");flow.Controls.Add(gold);flow.Controls.Add(platinum);
+            flow.Controls.Add(quantityShortcut);flow.Controls.Add(maximumControl);tips.SetToolTip(maximumControl,"Uses a brief Windows Ctrl press with a virtual left click. The selected game must stay focused; Ctrl is released on completion, Stop or error. This briefly affects the Windows keyboard modifier state. Clear for an ordinary left click at the saved point. Without a saved maximum click, automatic Ctrl + right-arrow remains.");tips.SetToolTip(quantityShortcut,"Uses the optional saved maximum-quantity click if recorded; otherwise finds the slider right arrow automatically with Ctrl. The Hold Ctrl checkbox applies to the saved click. Runs once per backpack before the Buy/Sell batch. Slider dragging remains available when this option is off.");flow.Controls.Add(confirmedTrade);tips.SetToolTip(confirmedTrade,"First-stage strict verification: one transaction at a time; confirms the exact gold change and backpack identity. Overrides queued Buy. Stops on unreadable or uncertain results without retrying purchases. Does not audit closed backpacks or guarantee a full bag. Existing delays remain. Maximum mode expects 100 per click (or the remaining Sell count below 100). A failed maximum shortcut stops instead of buying a smaller amount.");flow.Controls.Add(queuedBuy);tips.SetToolTip(queuedBuy,"Buy only: queues up to four complete left clicks, then drains their window callbacks. Existing click gaps and return delays remain. Ctrl quantity adjustment, backpack drags and Sell remain synchronous. Already queued clicks may finish after F3. Window delivery is not server purchase confirmation.");flow.Controls.Add(fastInput);flow.Controls.Add(fewerReads);tips.SetToolTip(fewerReads,"Reuse button references for up to 2 seconds. Every press still checks the live target. Keeps configured delays and backpack checks.");flow.Controls.Add(gold);flow.Controls.Add(platinum);
             tips.SetToolTip(fastInput,"Faster Buy/Sell clicks and drags. Your configured delays are kept. If the game misses purchases or returns, switch this off or increase your delays.");
             points.Columns.Add(new DataGridViewTextBoxColumn {Name="point",HeaderText="Point",ReadOnly=true,FillWeight=50});
             points.Columns.Add(new DataGridViewTextBoxColumn {Name="x",HeaderText="Client X",FillWeight=14});points.Columns.Add(new DataGridViewTextBoxColumn {Name="y",HeaderText="Client Y",FillWeight=14});
@@ -76,6 +79,8 @@ namespace LuaActions {
             showDelays.Click+=delegate{configuration.SelectedTab=delaysPage;Present(armed?"Delays are shown below. Turn off Activate or press Stop helper to edit them; then activate again to apply.":"Edit Buy/F1 and Sell/F2 delays below. Values save automatically; your coordinates stay unchanged.");};
             resetPoints.Click+=delegate{settings.Points=TradeMacroSettings.EmptyPoints();settings.Width=settings.Height=0;captureRow=-1;Save();Reload();Present("Points cleared. Record the points for the new window layout.");};
             buyQuantity.CheckedChanged+=delegate{settings.SetBuyQuantityMaximum=buyQuantity.Checked;Save();};
+            maximumControl.CheckedChanged+=delegate{settings.MaximumClickControl=maximumControl.Checked;Save();};
+            quantityShortcut.CheckedChanged+=delegate{settings.ExperimentalQuantityShortcut=quantityShortcut.Checked;Save();};
             sellQuantity.CheckedChanged+=delegate{settings.SetSellQuantityMaximum=sellQuantity.Checked;Save();};
             containerSequence.CheckedChanged+=delegate{settings.ContainerSequenceEnabled=containerSequence.Checked;Save();};containerCount.ValueChanged+=delegate{settings.ContainerCount=(int)containerCount.Value;Save();};containerSettle.ValueChanged+=delegate{settings.ContainerSettleMs=(int)containerSettle.Value;Save();};
             Reload();
@@ -85,9 +90,8 @@ namespace LuaActions {
             };
             activate.CheckedChanged+=delegate{if(!syncing){if(activate.Checked)Arm();else Disarm();}};
             gold.CheckedChanged+=delegate{convertGold=settings.ConvertGold=gold.Checked;Save();};platinum.CheckedChanged+=delegate{convertPlatinum=settings.ConvertPlatinum=platinum.Checked;Save();};
-            confirmSwaps.CheckedChanged+=delegate{settings.ConfirmBackpackSwaps=confirmSwaps.Checked;Save();};
-            reducedMoves.CheckedChanged+=delegate{settings.ExperimentalReducedMouseMoves=reducedMoves.Checked;Save();};
-            maxSpeed.CheckedChanged+=delegate{settings.ExperimentalMaxSpeed=maxSpeed.Checked;Save();};
+            confirmedTrade.CheckedChanged+=delegate{settings.ExperimentalConfirmedTrade=confirmedTrade.Checked;Save();};
+            queuedBuy.CheckedChanged+=delegate{settings.ExperimentalQueuedBuy=queuedBuy.Checked;Save();};
             fewerReads.CheckedChanged+=delegate{settings.ExperimentalFewerReads=fewerReads.Checked;Save();};
             fastInput.CheckedChanged+=delegate{settings.ExperimentalFastInput=fastInput.Checked;Save();};
             loops.ValueChanged+=delegate{settings.BuyLoops=(int)loops.Value;Save();};clicks.ValueChanged+=delegate{settings.BuyClicks=(int)clicks.Value;Save();};
@@ -100,7 +104,7 @@ namespace LuaActions {
             Present(settingsReadError??(settings.RecoveredFromBackup?"Saved trade settings recovered from backup. Coordinates and delays are retained; activate when ready.":"Disabled. Coordinates and delays save automatically. Activation stays off after restarting the bot."));RefreshControls();
         }
         void Reload(){
-            syncing=true;try{gold.Checked=convertGold=settings.ConvertGold;platinum.Checked=convertPlatinum=settings.ConvertPlatinum;fastInput.Checked=settings.ExperimentalFastInput;fewerReads.Checked=settings.ExperimentalFewerReads;maxSpeed.Checked=settings.ExperimentalMaxSpeed;confirmSwaps.Checked=settings.ConfirmBackpackSwaps;reducedMoves.Checked=settings.ExperimentalReducedMouseMoves;buyQuantity.Checked=settings.SetBuyQuantityMaximum;sellQuantity.Checked=settings.SetSellQuantityMaximum;containerSequence.Checked=settings.ContainerSequenceEnabled;containerCount.Value=settings.ContainerCount;containerSettle.Value=settings.ContainerSettleMs;loops.Value=settings.BuyLoops;clicks.Value=settings.BuyClicks;buyKey.Text=KeyText(settings.BuyKey);sellKey.Text=KeyText(settings.SellKey);points.Rows.Clear();for(int i=0;i<32;i++)points.Rows.Add(PointName(i),PointAt(i).X,PointAt(i).Y,"Capture (3s)");delays.SelectedObject=settings.Delays;}finally{syncing=false;}
+            syncing=true;try{gold.Checked=convertGold=settings.ConvertGold;platinum.Checked=convertPlatinum=settings.ConvertPlatinum;fastInput.Checked=settings.ExperimentalFastInput;fewerReads.Checked=settings.ExperimentalFewerReads;confirmedTrade.Checked=settings.ExperimentalConfirmedTrade;queuedBuy.Checked=settings.ExperimentalQueuedBuy;buyQuantity.Checked=settings.SetBuyQuantityMaximum;sellQuantity.Checked=settings.SetSellQuantityMaximum;quantityShortcut.Checked=settings.ExperimentalQuantityShortcut;maximumControl.Checked=settings.MaximumClickControl;containerSequence.Checked=settings.ContainerSequenceEnabled;containerCount.Value=settings.ContainerCount;containerSettle.Value=settings.ContainerSettleMs;loops.Value=settings.BuyLoops;clicks.Value=settings.BuyClicks;buyKey.Text=KeyText(settings.BuyKey);sellKey.Text=KeyText(settings.SellKey);points.Rows.Clear();for(int i=0;i<33;i++)points.Rows.Add(PointName(i),PointAt(i).X,PointAt(i).Y,"Capture (3s)");delays.SelectedObject=settings.Delays;}finally{syncing=false;}
         }
         static string KeyText(int value){return new KeysConverter().ConvertToString((Keys)value);}
         internal static bool ValidKey(Keys value){return TradeHelperHotkeys.ValidActionKey(value);}
@@ -152,24 +156,25 @@ namespace LuaActions {
                     lock(operationGate){
                         if(huntRunning)continue;
                         int wanted=Interlocked.Exchange(ref request,0);
-                        if(input==null){input=new LiveSink(selected.Handle,selected.Pid,virtualClicks:true,virtualLootSpeed:VirtualLootSpeed.Normal,allowVirtualCursorMovement:true) {ReducedTradeMouseMoves=copy.ExperimentalReducedMouseMoves};coins=new CoinConverter(client,input,delegate{return clock.ElapsedMilliseconds;},log,delegate{return GoldEnabled;},delegate{return PlatinumEnabled;});}
+                        if(input==null){input=new LiveSink(selected.Handle,selected.Pid,virtualClicks:true,virtualLootSpeed:VirtualLootSpeed.Normal,allowVirtualCursorMovement:true);coins=new CoinConverter(client,input,delegate{return clock.ElapsedMilliseconds;},log,delegate{return GoldEnabled;},delegate{return PlatinumEnabled;});}
                         if(wanted!=0){
-                            busy=true;var port=new ClientTradeMacroPort(client,input,((IGroundUiData)client).GroundUi,log,copy.ExperimentalFastInput,delegate{return clock.ElapsedMilliseconds;},copy.ExperimentalFewerReads,copy.ExperimentalMaxSpeed,copy.ConfirmBackpackSwaps);var engine=new TradeMacroEngine(port,copy);Stopwatch sequenceClock=null;TradeInputTiming inputTiming=null;
+                            busy=true;var port=new ClientTradeMacroPort(client,input,((IGroundUiData)client).GroundUi,log,copy.ExperimentalFastInput,delegate{return clock.ElapsedMilliseconds;},copy.ExperimentalFewerReads,false,copy.ExperimentalConfirmedTrade,copy.ExperimentalQuantityShortcut,copy.Delays.BackpackReadyTimeoutMs,copy.MaximumClickPoint.X>=0&&copy.MaximumClickPoint.Y>=0?(Point?)copy.MaximumClickPoint.Point:null,copy.MaximumClickControl);var engine=new TradeMacroEngine(port,copy);Stopwatch sequenceClock=null;TradeInputTiming inputTiming=null;
                             try{
                                 int completedBackpacks=0;int sequence=wanted>10?wanted-10:wanted;if(wanted>10){Present("Switch to the selected game; starting in 3 seconds.");if(token.WaitHandle.WaitOne(3000))token.ThrowIfCancellationRequested();}
                                 var release=Stopwatch.StartNew();int key=(sequence==1?copy.BuyKey:copy.SellKey)&(int)Keys.KeyCode;
                                 while(!Native.ControlsReleased||Native.KeyHeld(key)){if(release.ElapsedMilliseconds>3000)throw new InvalidOperationException("Release the hotkey and mouse buttons before trading.");if(token.WaitHandle.WaitOne(10))token.ThrowIfCancellationRequested();}
-                                if(copy.ExperimentalMaxSpeed)log("Trade MAX: fast coordinate sequence; backpack swap confirmation="+copy.ConfirmBackpackSwaps+". Input completion does not confirm purchases.");sequenceClock=Stopwatch.StartNew();if(copy.ExperimentalMaxSpeed)inputTiming=new TradeInputTiming();engine.RunContainers(sequence,token,delegate(int container,int count,int done,int total){Present("Container "+container+"/"+count+" - "+(sequence==1?"Buy":"Sell")+": "+done+" / "+total+(copy.ExperimentalMaxSpeed?" input sent.":" completed."));},delegate(CancellationToken ct){
+                                sequenceClock=Stopwatch.StartNew();inputTiming=new TradeInputTiming();engine.RunContainers(sequence,token,delegate(int container,int count,int done,int total){Present("Container "+container+"/"+count+" - "+(sequence==1?"Buy":"Sell")+": "+done+" / "+total+(copy.ExperimentalQueuedBuy&&!copy.ExperimentalConfirmedTrade&&sequence==1?" input delivered.":" completed."));},delegate(CancellationToken ct){
                                     completedBackpacks++;
                                     if(sequence==2 && completedBackpacks%5==0){
                                         log("Trade Sell: platinum conversion checkpoint after "+completedBackpacks+" backpacks.");
                                         coins.ConvertPlatinumStacks(ct);
-                                    }else if(!copy.ExperimentalMaxSpeed)coins.Tick(ct);
+                                    }else coins.Tick(ct);
                                 });
                                 Present((sequence==1?"Buy":"Sell")+" sequence finished.");
-                            }catch(OperationCanceledException){if(engine.NeedsReturn)Present("Sequence interrupted. Backpack may still be at the trade position; restore it manually.");throw;}
-                            catch(Exception e){Present((String.IsNullOrEmpty(engine.CurrentAction)?"":engine.CurrentAction+" - ")+e.Message+(engine.NeedsReturn?" Backpack may still be at the trade position; restore it before retrying.":""));input=null;}
-                            finally{if(sequenceClock!=null)sequenceClock.Stop();if(inputTiming!=null){inputTiming.Dispose();log(inputTiming.Report());}if(sequenceClock!=null)log("Trade timing "+(copy.ExperimentalMaxSpeed?"MAX":copy.ExperimentalFastInput?"experimental":"normal")+": total="+sequenceClock.ElapsedMilliseconds+" ms; confirm backpack swaps="+copy.ConfirmBackpackSwaps+"; reduced mouse moves="+(copy.ExperimentalMaxSpeed&&copy.ExperimentalReducedMouseMoves)+"; fewer reads="+copy.ExperimentalFewerReads+"; macro UI="+port.UiReads+" reads / "+port.UiReadMilliseconds+" ms; clicks="+port.ClicksSent+"; drags="+port.DragsSent+"; configured waits="+port.ConfiguredWaitMs+" ms.");busy=false;}
+                            }catch(OperationCanceledException){if(engine.NeedsReturn)Present((copy.ExperimentalQueuedBuy&&!copy.ExperimentalConfirmedTrade?"Sequence interrupted; already queued Buy clicks may still finish. ":"Sequence interrupted. ")+"Backpack may still be at the trade position; restore it manually.");throw;}
+                            catch(TradeModifierReleaseException){throw;}catch(TradeQueueUncertainException){throw;}
+                            catch(Exception e){Present((String.IsNullOrEmpty(engine.CurrentAction)?"":engine.CurrentAction+" - ")+e.Message+(engine.NeedsReturn?" Backpack may still be at the trade position; restore it before retrying.":""));if(copy.ExperimentalConfirmedTrade)throw new InvalidOperationException("Confirmed helper stopped: "+engine.CurrentAction+" - "+e.Message+(engine.NeedsReturn?" Check and restore the backpack manually before restarting.":""),e);input=null;}
+                            finally{if(sequenceClock!=null)sequenceClock.Stop();if(inputTiming!=null){inputTiming.Dispose();log(inputTiming.Report(copy.ExperimentalQueuedBuy&&!copy.ExperimentalConfirmedTrade?"Trade queued Buy breakdown":"Trade input breakdown"));}if(sequenceClock!=null)log("Trade timing "+(copy.ExperimentalConfirmedTrade?"confirmed":copy.ExperimentalQueuedBuy?"queued Buy":copy.ExperimentalFastInput?"experimental":"normal")+": total="+sequenceClock.ElapsedMilliseconds+" ms; fewer reads="+copy.ExperimentalFewerReads+"; macro UI="+port.UiReads+" reads / "+port.UiReadMilliseconds+" ms; clicks="+port.ClicksSent+"; drags="+port.DragsSent+"; configured waits="+port.ConfiguredWaitMs+" ms.");busy=false;}
                         }else{busy=GoldEnabled;try{coins.Tick(token);}catch(InvalidOperationException e){Present(e.Message);input=null;}finally{busy=false;}}
                     }
                     if(token.WaitHandle.WaitOne(50))break;
@@ -187,7 +192,7 @@ namespace LuaActions {
                 settings.Width=bounds.Width;settings.Height=bounds.Height;PointAt(row).X=cursor.X-bounds.X;PointAt(row).Y=row==10&&settings.SellQuantityPoint.Y>=0?settings.SellQuantityPoint.Y:cursor.Y-bounds.Y;Save();Reload();Present(PointName(row)+" recorded at "+PointAt(row).X+", "+PointAt(row).Y+".");
             }catch(Exception e){Present(e.Message);}
         }
-        void RefreshControls(){activate.Enabled=settingsReadError==null;gold.Enabled=platinum.Enabled=settingsReadError==null;buyQuantity.Enabled=sellQuantity.Enabled=confirmSwaps.Enabled=containerSequence.Enabled=containerCount.Enabled=containerSettle.Enabled=reducedMoves.Enabled=maxSpeed.Enabled=fewerReads.Enabled=fastInput.Enabled=points.Enabled=delays.Enabled=buyKey.Enabled=sellKey.Enabled=loops.Enabled=clicks.Enabled=import.Enabled=resetPoints.Enabled=settingsReadError==null&&!armed&&!busy;buy.Enabled=sell.Enabled=armed&&!huntRunning&&!busy;}
+        void RefreshControls(){activate.Enabled=settingsReadError==null;gold.Enabled=platinum.Enabled=settingsReadError==null;maximumControl.Enabled=confirmedTrade.Enabled=queuedBuy.Enabled=quantityShortcut.Enabled=buyQuantity.Enabled=sellQuantity.Enabled=containerSequence.Enabled=containerCount.Enabled=containerSettle.Enabled=fewerReads.Enabled=fastInput.Enabled=points.Enabled=delays.Enabled=buyKey.Enabled=sellKey.Enabled=loops.Enabled=clicks.Enabled=import.Enabled=resetPoints.Enabled=settingsReadError==null&&!armed&&!busy;buy.Enabled=sell.Enabled=armed&&!huntRunning&&!busy;}
         protected override void WndProc(ref Message m){
             if(m.Msg==0x312&&keysRegistered){
                 int id=m.WParam.ToInt32();
@@ -197,15 +202,16 @@ namespace LuaActions {
         }
         protected override void Dispose(bool disposing){if(disposing){Disarm();timer.Stop();timer.Dispose();tips.Dispose();if(helper!=null&&helper.IsAlive)helper.Join(1500);if(cancellation!=null)cancellation.Dispose();}base.Dispose(disposing);}
 #if TESTS
-        internal void SmokeTest(){if(points.Rows.Count!=32||activate.Checked||!gold.Checked||!platinum.Checked||fastInput.Checked||maxSpeed.Checked||reducedMoves.Checked||loops.Value!=20||clicks.Value!=6||sellQuantity.Checked||buyQuantity.Checked||!confirmSwaps.Checked)throw new Exception("Trade helper defaults or points are missing.");
-            if(PointAt(2)!=settings.Points[2]||PointAt(7)!=settings.Points[10]||PointAt(8)!=settings.Points[11]||PointAt(9)!=settings.SellQuantityPoint||PointAt(10)!=settings.SellQuantityEndPoint||PointAt(11)!=settings.ContainerPoints[0]||PointAt(31)!=settings.ContainerPoints[20])throw new Exception("Shared trade coordinate rows must map to existing saved points.");
+        internal void SmokeTest(){if(points.Rows.Count!=33||activate.Checked||!gold.Checked||!platinum.Checked||fastInput.Checked||queuedBuy.Checked||confirmedTrade.Checked||loops.Value!=20||clicks.Value!=6||sellQuantity.Checked||buyQuantity.Checked||settings.ExperimentalMaxSpeed||settings.ConfirmBackpackSwaps||settings.ExperimentalReducedMouseMoves)throw new Exception("Trade helper defaults or points are missing.");
+            if(PointAt(2)!=settings.Points[2]||PointAt(7)!=settings.Points[10]||PointAt(8)!=settings.Points[11]||PointAt(9)!=settings.SellQuantityPoint||PointAt(10)!=settings.SellQuantityEndPoint||PointAt(11)!=settings.ContainerPoints[0]||PointAt(31)!=settings.ContainerPoints[20]||PointAt(32)!=settings.MaximumClickPoint)throw new Exception("Shared trade coordinate rows must map to existing saved points.");
             foreach(DataGridViewRow row in points.Rows)if(Convert.ToString(row.Cells[0].Value).StartsWith("Sell: click"))throw new Exception("Obsolete Sell click coordinates must be hidden.");
         }
         internal void ShowDelaysForSmokeTest(){showDelays.PerformClick();delays.ExpandAllGridItems();if(configuration.SelectedIndex!=1)throw new Exception("Show delays must open the timing controls.");}
-        internal void CheckUnreadableSettingsForTest(){if(settingsReadError==null||activate.Enabled||points.Enabled||delays.Enabled)throw new Exception("Unreadable saved coordinates must not be overwritten by default settings.");}
+        internal void CheckUnreadableSettingsForTest(){if(settingsReadError==null||activate.Enabled||points.Enabled||delays.Enabled||confirmedTrade.Enabled)throw new Exception("Unreadable saved coordinates must not be overwritten by default settings.");}
         internal void EnableBuyQuantityForTest(){buyQuantity.Checked=true;}
-        internal void EnableMaxSpeedForTest(){maxSpeed.Checked=true;}
-        internal void EnableReducedMovesForTest(){reducedMoves.Checked=true;}
+        internal void EnableQuantityShortcutForTest(){quantityShortcut.Checked=true;}
+        internal void EnableQueuedBuyForTest(){queuedBuy.Checked=true;}
+
         internal void EnableFastInputForTest(){fastInput.Checked=true;}
         internal void CheckF3StopForTest(){
             var owned=new System.Collections.Generic.HashSet<int>();

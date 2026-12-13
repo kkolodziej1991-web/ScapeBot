@@ -71,17 +71,17 @@ namespace LuaActions
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Game window did not acknowledge mouse message.");
             }
         }
-        internal static VirtualMouse VirtualMouseFor(IntPtr window,Action check,CancellationToken token,bool background=false,int pid=0,bool allowCursorMovement=false,bool reduceMoveRefresh=false) {
+        internal static VirtualMouse VirtualMouseFor(IntPtr window,Action check,CancellationToken token,bool background=false,int pid=0,bool allowCursorMovement=false,bool reduceMoveRefresh=false,uint modifiers=0,bool cancelEscape=true) {
             Rectangle bounds=Bounds(window);
             return new VirtualMouse(delegate(uint message,Point target,uint buttons){
                 Point relative=new Point(target.X-bounds.X,target.Y-bounds.Y);
                 bool abort=relative==new Point(32766,32766)&&(message==0x200||message==0x202||message==0x205);
                 if(!new Rectangle(Point.Empty,bounds.Size).Contains(relative)&&!abort)throw new InvalidOperationException("Virtual mouse point outside client.");
                 if(background&&!Matches(window,pid))throw new InvalidOperationException("The selected game process changed.");
-                WindowMouse(window,message,message==0x20A?target:relative,buttons);
+                WindowMouse(window,message,message==0x20A?target:relative,buttons|modifiers);
             },delegate{if(background)return Point.Empty;Point desktop;if(!GetCursorPos(out desktop))throw new InvalidOperationException("Cannot read desktop cursor.");return desktop;},
                 delegate(Point target){if(!background&&!Owns(window,target))throw new InvalidOperationException("Virtual mouse point is covered.");},check,delegate{if(!background)CheckControls();},
-                delegate{if(background)WindowKeyboard.Send(window,pid,new[]{27},10,delegate{if(!Matches(window,pid))throw new InvalidOperationException("Game process changed.");},CancellationToken.None);else if(GetForegroundWindow()==window)Key(27,10,CancellationToken.None);},delegate(int ms){ActionWaitScope.Wait(ms,token);},new Point(bounds.X+32766,bounds.Y+32766),allowCursorMovement,reduceMoveRefresh);
+                delegate{if(!cancelEscape)return;if(background)WindowKeyboard.Send(window,pid,new[]{27},10,delegate{if(!Matches(window,pid))throw new InvalidOperationException("Game process changed.");},CancellationToken.None);else if(GetForegroundWindow()==window)Key(27,10,CancellationToken.None);},delegate(int ms){ActionWaitScope.Wait(ms,token);},new Point(bounds.X+32766,bounds.Y+32766),allowCursorMovement,reduceMoveRefresh);
         }
         public static bool StopHeld { get { return (GetAsyncKeyState(0x77) & 0x8000) != 0; } }
         internal static bool KeyHeld(int key){return (GetAsyncKeyState(key)&0x8000)!=0;}
@@ -114,11 +114,21 @@ namespace LuaActions
             catch { image.Dispose(); throw; }
         }
         public static bool ControlsReleased { get { foreach (int key in new[] { 16, 17, 18, 91, 92, 1, 2 }) if ((GetAsyncKeyState(key) & 0x8000) != 0) return false; return true; } }
+        [ThreadStatic] static bool ownedTradeControl;
+        internal static void WithOwnedTradeControl(Action action){
+            if(ownedTradeControl)throw new InvalidOperationException("Nested trade Ctrl gesture is unavailable.");
+            ownedTradeControl=true;try{action();}finally{ownedTradeControl=false;}
+        }
+        internal static void TradeControl(bool up){
+            Send(new INPUT {type=1,data=new UNION {key=new KEY {vk=162,flags=up?2u:0u}}});
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            while(KeyHeld(162)==up){if(timer.ElapsedMilliseconds>=200)throw new InvalidOperationException("Windows Ctrl "+(up?"release":"press")+" was not confirmed.");Thread.Sleep(1);}
+        }
         public static void CheckControls()
         {
             using(TradeInputTiming.Measure(TradeInputPart.ControlsCheck))
             foreach (int key in new[] { 16, 17, 18, 91, 92, 1, 2 })
-                if ((GetAsyncKeyState(key) & 0x8000) != 0) throw new ControlsHeldException(key);
+                if ((GetAsyncKeyState(key) & 0x8000) != 0 && !(key==17&&ownedTradeControl&&!KeyHeld(163))) throw new ControlsHeldException(key);
         }
         public static int ParseKey(string name)
         {
@@ -321,7 +331,7 @@ namespace LuaActions
     {
         void LootClick(int x,int y,CancellationToken token);
     }
-    public sealed class LiveSink : IWindowActionSink, IDiagonalActionSink, IItemDragSink, ILootClickSink, IRuneClickSink, IVerifiedContainerDragSink, IVerifiedGroundDragSink, IVerifiedClickSink,IVerifiedContainerScrollSink,ISkinActivationSink,IBackpackSwapSink,ITradeMacroDragSink
+    public sealed class LiveSink : IWindowActionSink, IDiagonalActionSink, IItemDragSink, ILootClickSink, IRuneClickSink, IVerifiedContainerDragSink, IVerifiedGroundDragSink, IVerifiedClickSink,IVerifiedContainerScrollSink,ISkinActivationSink,IBackpackSwapSink,ITradeMacroDragSink,ITradeQuantityShortcutSink,ITradeBuyBurstSink
     {
         public bool CanDrag {get {return Native.VerifiedDragAvailable;}}
         readonly IntPtr window;
@@ -419,6 +429,25 @@ namespace LuaActions
             if(!area.Contains(from)||!area.Contains(to))throw new InvalidOperationException("Trade drag is outside the client.");
             var start=new Point(bounds.X+from.X,bounds.Y+from.Y);var end=new Point(bounds.X+to.X,bounds.Y+to.Y);
             return Virtual(token,maxSpeed&&ReducedTradeMouseMoves).Drag(start,end,delegate{CheckInput();return verify();},false,token,maxSpeed?VirtualLootSpeed.Max:fastInput?VirtualLootSpeed.Fast:VirtualLootSpeed.Normal,settleMs);
+        }
+        void ITradeQuantityShortcutSink.SetMaximum(Point point,Action verify,CancellationToken token){
+            CheckInput();CheckControls();token.ThrowIfCancellationRequested();
+            if(background)throw new InvalidOperationException("Ctrl maximum requires the selected game in the foreground.");
+            if(!virtualClicks||!new Rectangle(Point.Empty,bounds.Size).Contains(point))throw new InvalidOperationException("Quantity shortcut requires a valid virtual click target.");
+            WindowKeyboard.ControlScope(Native.TradeControl,delegate{
+                Native.WithOwnedTradeControl(delegate{
+                    ActionWaitScope.Wait(25,token,"trade Ctrl press");CheckInput();CheckControls();
+                    Action guarded=delegate{CheckInput();if(!Native.KeyHeld(162))throw new InvalidOperationException("Ctrl was released before the maximum click completed.");};
+                    Native.VirtualMouseFor(window,guarded,token,false,pid,allowVirtualCursorMovement,false,8,false).Click(new Point(bounds.X+point.X,bounds.Y+point.Y),false,0,verify,token,VirtualLootSpeed.Max);
+                    ActionWaitScope.Wait(50,token,"trade Ctrl click dispatch");CheckInput();CheckControls();
+                });
+            },CheckInput,token);
+        }
+        void ITradeBuyBurstSink.BuyBurst(Point point,int count,int gap,Action verify,CancellationToken token){
+            CheckInput();CheckControls();token.ThrowIfCancellationRequested();
+            if(!virtualClicks||!new Rectangle(Point.Empty,bounds.Size).Contains(point))throw new InvalidOperationException("Queued Buy requires a valid virtual click target.");
+            var queue=new WindowBuyQueue(window,pid);var screen=new Point(bounds.X+point.X,bounds.Y+point.Y);
+            TradeBuyBurst.Run(point,count,gap,queue.Enqueue,queue.Drain,verify,delegate{CheckInput();CheckControls();if(!Native.Owns(window,screen))throw new InvalidOperationException("Queued Buy point is covered.");},ms=>ActionWaitScope.Wait(ms,token),token);
         }
         bool IBackpackSwapSink.Swap(Point from,Point to,Func<bool> verify,CancellationToken token){
             CheckInput();CheckControls();token.ThrowIfCancellationRequested();
