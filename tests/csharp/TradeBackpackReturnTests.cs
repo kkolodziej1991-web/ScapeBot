@@ -138,6 +138,56 @@ namespace LuaActions {
                 "the final backpack return recovers before reporting progress or navigating to another container");
         }
         static void PickupRecovery(){
+            foreach(int sequence in new[]{1,2}){
+                var fast=new ReturnFixture(true){TakeMisses=1,Misses=1};
+                fast.Settings.Delays=new TradeMacroDelays {ReturnSettleMs=100};
+                fast.Settings.MinimalDelays=true;
+                fast.Settings.ExperimentalQueuedBuy=true;
+                var run=fast.Settings.ForRun();
+                new TradeMacroEngine(fast.Port,run).Run(sequence,CancellationToken.None);
+                Check(fast.Completed==1&&fast.Sink.Clicks==4&&fast.Sink.Bursts==0&&fast.Port.ConfiguredWaitMs==20&&fast.Sink.Drags==4&&!fast.TakeSpeeds[1]&&!fast.ReturnSpeeds[1],"minimal timing preserves both recovery checks and sequential clicks");
+                Check(run.ExperimentalFastInput&&run.ExperimentalFewerReads&&!run.ExperimentalMaxSpeed&&run.Delays.BackpackReadyTimeoutMs==2000&&run.ContainerSettleMs==300&&fast.Settings.Delays.ReturnSettleMs==100&&fast.Settings.ExperimentalQueuedBuy,"minimal timing keeps original settings and timeouts");
+            }
+            var middle=new ReturnFixture {Misses=0};
+            middle.Settings.BuyLoops=3;middle.Client.TradeText="Sell";
+            var resumed=new TradeMacroEngine(middle.Port,middle.Settings);
+            int pauses=0;
+            resumed.WaitForResume=delegate(string reason,CancellationToken ct){
+                if(!reason.Contains("Sell loop 2/3")||middle.Sink.Clicks!=4)throw new Exception("Lost checkpoint");
+                pauses++;middle.Tree.Children[0].ItemId=2854;middle.Tree.Children[0].ItemAddress=23;
+            };
+            resumed.Run(2,CancellationToken.None,delegate(int done,int total){
+                if(done==1){middle.Tree.Children[0].ItemId=0;middle.Tree.Children[0].ItemAddress=0;}
+            });
+            Check(pauses==1&&middle.Completed==3&&middle.Sink.Clicks==12&&middle.Sink.Drags==6,"manual resume preserves the current Sell loop without replaying completed backpacks");
+            foreach(string mode in new[]{"auto","manual","cancel","changed"}){
+                var fixture=new ReturnFixture {Misses=0};
+                var cfg=fixture.Settings;
+                cfg.ContainerSequenceEnabled=true;cfg.ContainerCount=1;cfg.ContainerSettleMs=50;
+                cfg.ContainerPoints[0]=new TradeMacroPoint {X=410,Y=110};
+                cfg.ContainerPoints[20]=new TradeMacroPoint {X=510,Y=110};
+                var shortcut=new UiWidgetSnapshot {Address=88,ItemAddress=89,ItemId=2854,Id="item4",IsItem=true,Enabled=true,Visible=true,Bounds=new Rectangle(400,100,32,32)};
+                fixture.Tree.Children.Add(shortcut);
+                var slot=fixture.Tree.Children[0];slot.ItemId=0;slot.ItemAddress=0;
+                Action restore=delegate{slot.ItemId=2854;slot.ItemAddress=22;};
+                int opens=0,manual=0;
+                fixture.Sink.AfterClick=delegate{
+                    if(fixture.Sink.Last.X!=410)return;
+                    opens++;
+                    if(mode=="changed")shortcut.ItemAddress++;
+                    if(mode=="auto"&&opens==2)restore();
+                };
+                var engine=new TradeMacroEngine(fixture.Port,cfg);
+                using(var stop=new CancellationTokenSource()){
+                    engine.WaitForResume=delegate(string reason,CancellationToken ct){
+                        manual++;
+                        if(mode=="cancel")stop.Cancel();
+                        else restore();
+                    };
+                    try{engine.RunContainers(1,stop.Token);}catch(OperationCanceledException){if(mode!="cancel")throw;}
+                }
+                Check(opens==(mode=="changed"?1:2)&&manual==(mode=="auto"?0:1)&&fixture.Sink.Clicks==opens+(mode=="cancel"?0:5)&&fixture.Completed==(mode=="cancel"?0:1),"empty pickup resumes without replaying transactions: "+mode);
+            }
             foreach(int mode in new[]{1,2}){
                 var f=new ReturnFixture(true){Misses=0};
                 f.Settings.SkipDisabledClicks=true;

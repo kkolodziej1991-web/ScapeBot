@@ -30,6 +30,23 @@ namespace LuaActions {
         public bool ExperimentalQuantityShortcut=true;
         public bool ExperimentalQueuedBuy;
         public bool SkipDisabledClicks;
+        public bool MinimalDelays;
+        internal TradeMacroSettings ForRun(){
+            var run=Copy();
+            if(!MinimalDelays)return run;
+            run.ExperimentalFastInput=true;
+            run.ExperimentalFewerReads=true;
+            run.ExperimentalQueuedBuy=false;
+            run.ExperimentalMaxSpeed=false;
+            var d=run.Delays;
+            d.BuyStartMs=d.SellStartMs=d.BuyAfterTakeMs=d.SellAfterTakeMs=0;
+            d.BuyTakeDragMs=d.SellTakeDragMs=d.BuyReturnDragMs=d.SellReturnDragMs=0;
+            d.BuyClickGapMs=d.BuyBeforeReturnMs=d.BuyEndMs=d.SellEndMs=0;
+            // A delivered click can still be pending in the game client.
+            if(run.ExperimentalConfirmedTrade)d.ReturnSettleMs=0;
+            else d.ReturnSettleMs=Math.Min(20,d.ReturnSettleMs);
+            return run;
+        }
         public bool ExperimentalConfirmedTrade;
         public bool ConfirmBackpackSwaps=true;
         public bool ExperimentalReducedMouseMoves;
@@ -107,7 +124,12 @@ namespace LuaActions {
     internal interface ITradeMacroDragSink {
         bool DragTrade(Point from,Point to,int settleMs,Func<bool> verify,CancellationToken token,bool fastInput=false,bool maxSpeed=false);
     }
+    internal sealed class PickupTimeout : InvalidOperationException {
+        internal PickupTimeout(string message):base(message){}
+    }
     internal sealed class TradeMacroEngine {
+        int containerIndex;
+        internal Action<string,CancellationToken> WaitForResume;
         readonly ITradeMacroPort port;readonly TradeMacroSettings settings;
         public bool NeedsReturn {get;private set;}
         public string CurrentAction {get;private set;}
@@ -120,6 +142,9 @@ namespace LuaActions {
             RequireNavigationPoint(settings.ContainerPoints[20]);
             for(int index=0;index<settings.ContainerCount;index++){
                 token.ThrowIfCancellationRequested();CurrentAction="Container "+(index+1)+"/"+settings.ContainerCount+": open";
+                containerIndex=index;
+                var clientPort=port as ClientTradeMacroPort;
+                if(clientPort!=null)clientPort.TrackOpening=WaitForResume!=null;
                 navigation.Navigate(settings.ContainerPoints[index].Point,true,settings.ContainerSettleMs,token);
                 int current=index+1;
                 try{Run(sequence,token,progress==null?null:(Action<int,int>)delegate(int done,int total){progress(current,settings.ContainerCount,done,total);},betweenLoops);}
@@ -143,8 +168,25 @@ namespace LuaActions {
                 token.ThrowIfCancellationRequested();port.Wait(sequence==1?d.BuyStartMs:d.SellStartMs,token);
                 // A failed/aborted drag may already have reached the client.
                 // Never send an automatic reverse drag after cancellation.
-                try{port.Drag(p[sequence==1?0:5].Point,p[sequence==1?1:6].Point,token,sequence==1?d.BuyTakeDragMs:d.SellTakeDragMs,confirmAt:p[sequence==1?3:10].Point);NeedsReturn=true;}
-                catch{NeedsReturn=port.DragMayHaveStarted;throw;}
+                var live=port as ClientTradeMacroPort;
+                bool automatic=true;
+                while(true){
+                    token.ThrowIfCancellationRequested();
+                    try{port.Drag(p[sequence==1?0:5].Point,p[sequence==1?1:6].Point,token,sequence==1?d.BuyTakeDragMs:d.SellTakeDragMs,confirmAt:p[sequence==1?3:10].Point);NeedsReturn=true;break;}
+                    catch(PickupTimeout){
+                        if(port.DragMayHaveStarted||live==null||WaitForResume==null||settings.ExperimentalConfirmedTrade)throw;
+                        var pickup=p[sequence==1?0:5].Point;
+                        string position=(settings.ContainerSequenceEnabled?"Container "+(containerIndex+1)+"/"+settings.ContainerCount+" - ":"")+prefix;
+                        if(automatic){
+                            automatic=false;
+                            live.RecoverPickup(pickup,n==0&&settings.ContainerSequenceEnabled,settings.ContainerSettleMs,position,token);
+                        }else{
+                            WaitForResume(position+"Empty pickup slot. Open the correct container and check the next backpack, then press Resume.",token);
+                            live.ValidateResume(sequence,p[2].Point,token);
+                        }
+                    }
+                    catch{NeedsReturn=port.DragMayHaveStarted;throw;}
+                }
                 AfterMove(sequence==1?d.BuyAfterTakeMs:d.SellAfterTakeMs,token);
                 if(sequence==1){
                     if(settings.SetBuyQuantityMaximum){
@@ -385,7 +427,7 @@ namespace LuaActions {
                 tree=ReadUi(from,to,nextTake??arrival);
                 try{source=quantitySlider?SliderTarget(tree,from):Target(tree,from,true,"Drag source");break;}
                 catch(EmptySourceException e){
-                    if(ready.ElapsedMilliseconds>=sourceWaitMs)throw new EmptySourceException(e.Message+" Source remained empty after "+ready.ElapsedMilliseconds+" ms; current loop was not skipped and no drag was sent.");
+                    if(ready.ElapsedMilliseconds>=sourceWaitMs)throw new PickupTimeout(e.Message+" Source remained empty after "+ready.ElapsedMilliseconds+" ms; current loop was not skipped and no drag was sent.");
                     if(!waiting){log("Trade: waiting up to "+sourceWaitMs+" ms for the backpack source slot to update; no drag sent.");waiting=true;}
                     if(token.WaitHandle.WaitOne(20))token.ThrowIfCancellationRequested();
                 }
@@ -579,11 +621,49 @@ namespace LuaActions {
                 if(token.WaitHandle.WaitOne(20))token.ThrowIfCancellationRequested();
             }
         }
+        Point openPoint;
+        internal bool TrackOpening;
+        UiWidgetSnapshot opening;
+        internal void ValidateResume(int sequence,Point button,CancellationToken token){
+            token.ThrowIfCancellationRequested();Check();
+            var target=Target(ReadUi(),button,false,"Resume trade button",true);
+            var text=client as ITradeControlText;
+            if(target.Id!="tradeButton"||text==null||text.TradeControlText(target)!=(sequence==1?"Buy":"Sell"))
+                throw new InvalidOperationException("Resume requires the original NPC trade tab.");
+        }
+        internal void RecoverPickup(Point pickup,bool first,int settleMs,string position,CancellationToken token){
+            log(position+"Waiting for the missing backpack before resuming.");
+            Wait(500,token);
+            if(!first||opening==null)return;
+            Action verify=delegate{
+                token.ThrowIfCancellationRequested();Check();
+                var tree=ReadUi(openPoint,pickup);
+                var current=Target(tree,openPoint,false,"Container shortcut");
+                var slot=Target(tree,pickup,false,"Backpack pickup");
+                if(!SameControl(current,opening)||!SameItem(current,opening)||!slot.IsItem||slot.Virtual||slot.ItemAddress!=0||slot.ItemId!=0)
+                    throw new NavigationChanged();
+            };
+            try{
+                verify();
+                VerifiedInput.Send(sink,openPoint,VerifiedClickKind.ContainerOpen,verify,token);
+                ClicksSent++;
+                log(position+"Original container shortcut still present. Retried opening once.");
+                Wait(settleMs,token);
+            }catch(NavigationChanged){log(position+"Container state changed. Rechecking pickup without a navigation click.");}
+        }
+        sealed class NavigationChanged : Exception {}
         public void Navigate(Point point,bool open,int settleMs,CancellationToken token){
             if(confirmBackpackSwaps&&activeBackpack!=0)throw new InvalidOperationException("Return the active backpack before navigating to another container.");
             quantityTree=null;
             CheckRawPoint(point,token);
-            VerifiedInput.Send(sink,point,open?VerifiedClickKind.ContainerOpen:VerifiedClickKind.SequenceClick,delegate{CheckRawPoint(point,token);},token);
+            opening=null;
+            VerifiedInput.Send(sink,point,open?VerifiedClickKind.ContainerOpen:VerifiedClickKind.SequenceClick,delegate{
+                CheckRawPoint(point,token);
+                if(TrackOpening&&open&&!maxSpeed&&!confirmBackpackSwaps){
+                    var item=Target(ReadUi(point),point,false,"Container shortcut");
+                    if(item.IsItem&&!item.Virtual&&item.ItemAddress!=0&&item.ItemId>0){opening=item;openPoint=point;}
+                }
+            },token);
             ClicksSent++;
             // Container contents must arrive before the coordinate macro starts, including in MAX.
             for(int left=settleMs;left>0;left-=10){token.ThrowIfCancellationRequested();sink.Check();if(token.WaitHandle.WaitOne(Math.Min(left,10)))token.ThrowIfCancellationRequested();}

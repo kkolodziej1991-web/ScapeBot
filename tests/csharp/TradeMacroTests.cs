@@ -336,6 +336,11 @@ namespace LuaActions {
             string directory=Path.Combine(root,"trade-fast-checkbox-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);var config=Config();config.ExperimentalMaxSpeed=true;config.ExperimentalReducedMouseMoves=true;config.ConfirmBackpackSwaps=true;config.Delays.BuyStartMs=123;config.Delays.BuyTakeDragMs=87;config.Save(directory);
             using(var panel=new TradeMacrosPanel(directory,true,delegate{return null;},delegate{}))panel.EnableFastInputForTest();
             using(var panel=new TradeMacrosPanel(directory,true,delegate{return null;},delegate{}))panel.EnableQueuedBuyForTest();
+            using(var panel=new TradeMacrosPanel(directory,true,delegate{return null;},delegate{}))panel.EnableMinimalForTest();
+            var minimal=TradeMacroSettings.Load(directory);
+            Check(minimal.MinimalDelays&&!new TradeMacroSettings().MinimalDelays&&minimal.ForRun().Delays.BuyStartMs==0,"minimal mode is opt-in and persists");
+            minimal.MinimalDelays=false;
+            Check(minimal.ForRun().Delays.BuyStartMs==123&&minimal.ForRun().ExperimentalQueuedBuy,"turning minimal mode off restores custom delays and queued preference");
             var saved=TradeMacroSettings.Load(directory);Check(saved.ExperimentalQueuedBuy&&!new TradeMacroSettings().ExperimentalQueuedBuy,"queued Buy is opt-in and persists");Check(!saved.ExperimentalMaxSpeed&&!saved.ExperimentalReducedMouseMoves&&!saved.ConfirmBackpackSwaps,"removed modes stay disabled when the profile is saved");Check(saved.ExperimentalFastInput&&saved.Points[0].X==100&&saved.Points[11].X==210&&saved.Delays.BuyStartMs==123&&saved.Delays.BuyTakeDragMs==87,"the checkbox saves experimental speed without altering coordinates or custom delays");
         }
         static UiWidgetSnapshot Tree(){
