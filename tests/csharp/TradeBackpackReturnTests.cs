@@ -138,6 +138,25 @@ namespace LuaActions {
                 "the final backpack return recovers before reporting progress or navigating to another container");
         }
         static void PickupRecovery(){
+            foreach(int mode in new[]{1,2}){
+                var f=new ReturnFixture(true){Misses=0};
+                f.Settings.SkipDisabledClicks=true;
+                f.Settings.ExperimentalQueuedBuy=true;
+                f.Sink.AfterClick=delegate{f.Tree.Children[2].Enabled=false;};
+                f.OnMessage=delegate(string message){if(message.Contains("skipped one"))f.Tree.Children[2].Enabled=true;};
+                f.Run(mode,CancellationToken.None);
+                Check(f.Sink.Clicks==2&&f.Sink.Down==4&&f.Completed==1&&f.Sink.Bursts==0,"disabled clicks skip only their own press and later enabled clicks still run");
+            }
+            var transient=Tree();
+            transient.Children[2].Enabled=false;
+            var probe=new Sink();
+            int observations=0;
+            var selective=new ClientTradeMacroPort(new Client(),probe,delegate{
+                if(++observations==3)transient.Children[2].Enabled=true;
+                return transient;
+            });
+            selective.ClickWhenEnabled(new Point(310,110),1,CancellationToken.None);
+            Check(probe.Clicks==1&&probe.Down==1,"temporarily disabled button recovers before the press");
             ContainerUiTests.TradeReads();
             foreach(int mode in new[]{1,2}){
                 var timed=new ReturnFixture {Misses=0,DelayedTake=true,TakeMisses=1};

@@ -29,6 +29,7 @@ namespace LuaActions {
         public bool ExperimentalMaxSpeed;
         public bool ExperimentalQuantityShortcut=true;
         public bool ExperimentalQueuedBuy;
+        public bool SkipDisabledClicks;
         public bool ExperimentalConfirmedTrade;
         public bool ConfirmBackpackSwaps=true;
         public bool ExperimentalReducedMouseMoves;
@@ -150,12 +151,13 @@ namespace LuaActions {
                         CurrentAction=prefix+"set Buy quantity to maximum";
                         port.Drag(settings.SellQuantityPoint.Point,settings.SellQuantityEndPoint.Point,token,0,true);
                     }
-                    if(settings.ExperimentalQueuedBuy&&!settings.ExperimentalConfirmedTrade){
+                    if(settings.ExperimentalQueuedBuy&&!settings.SkipDisabledClicks&&!settings.ExperimentalConfirmedTrade){
                         var burst=port as ITradeBuyBurstPort;if(burst==null)throw new InvalidOperationException("Queued Buy is unavailable for this input backend.");
                         CurrentAction=prefix+"queued Buy burst";burst.BuyBurst(p[2].Point,settings.BuyClicks,d.BuyClickGapMs,token);
                     }else for(int click=0;click<settings.BuyClicks;click++){
                         CurrentAction=prefix+"purchase click "+(click+1)+"/"+settings.BuyClicks;
-                        TradeClick(p[2].Point,sequence,token);port.Wait(d.BuyClickGapMs,token);
+                        if(TradeClick(p[2].Point,sequence,token))break;
+                        port.Wait(d.BuyClickGapMs,token);
                     }
                     CurrentAction=prefix+"return backpack";
                     port.Wait(d.BuyBeforeReturnMs,token);
@@ -168,7 +170,8 @@ namespace LuaActions {
                     }
                     for(int click=0;click<settings.BuyClicks;click++){
                         CurrentAction=prefix+"sell click "+(click+1)+"/"+settings.BuyClicks;
-                        TradeClick(p[2].Point,sequence,token);port.Wait(d.BuyClickGapMs,token);
+                        if(TradeClick(p[2].Point,sequence,token))break;
+                        port.Wait(d.BuyClickGapMs,token);
                     }
                     CurrentAction=prefix+"return backpack";
                     if(d.ReturnSettleMs>0)port.Wait(d.ReturnSettleMs,token,true);
@@ -187,11 +190,18 @@ namespace LuaActions {
             var live=port as ClientTradeMacroPort;
             port.Wait(live!=null&&live.MoveConfirmed?0:delay,token);
         }
-        void TradeClick(Point point,int sequence,CancellationToken token){
-            if(!settings.ExperimentalConfirmedTrade){port.Click(point,token);return;}
+        bool TradeClick(Point point,int sequence,CancellationToken token){
+            if(!settings.ExperimentalConfirmedTrade){
+                var live=port as ClientTradeMacroPort;
+                if(settings.SkipDisabledClicks&&live!=null)live.ClickWhenEnabled(point,sequence,token);
+                else port.Click(point,token);
+                return false;
+            }
             var confirmed=port as ITradeConfirmedPort;
             if(confirmed==null)throw new InvalidOperationException("Confirmed trade is unavailable for this input backend.");
             confirmed.ConfirmedClick(point,sequence,sequence==1?settings.SetBuyQuantityMaximum:settings.SetSellQuantityMaximum,token);
+            var result=confirmed as ClientTradeMacroPort;
+            return settings.SkipDisabledClicks&&result!=null&&result.SoldOut;
         }
     }
     internal sealed class ClientTradeMacroPort : ITradeMacroPort,ITradeContainerNavigation,ITradeBackpackReturnPort,ITradeBuyBurstPort,ITradeConfirmedPort {
@@ -221,12 +231,13 @@ namespace LuaActions {
                 throw new InvalidOperationException("Confirmed trade: select an empty vial on the correct NPC tab with readable price and gold before starting. No backpack moved.");
             log("Experimental confirmed trade: strict swap identity and one outstanding transaction; queued Buy overridden. Existing delays retained. Closed backpack contents are not audited.");
         }
+        internal bool SoldOut {get;private set;}
         public void ConfirmedClick(Point point,int sequence,bool maximum,CancellationToken token){
             var data=client as ClientData;
             if(data==null)throw new InvalidOperationException("Confirmed trade requires the live NPC state reader.");
             var origin=Check();var ids=new System.Collections.Generic.HashSet<int>();
             Func<VialTradeView> snapshot=delegate{token.ThrowIfCancellationRequested();var player=Check();if(player.X!=origin.X||player.Y!=origin.Y||player.Z!=origin.Z)throw new InputTargetChangedException("Player moved during confirmed trade.",null);return ReadTrade(data,ids);};
-            TradeConfirmation.Send(snapshot,delegate(VialTradeView before){
+            SoldOut=TradeConfirmation.Send(snapshot,delegate(VialTradeView before){
                 RequireTradePoint(before,point);
                 VerifiedInput.Send(sink,point,fastInput?VerifiedClickKind.FastSequenceClick:VerifiedClickKind.SequenceClick,delegate{
                     var current=snapshot();TradeConfirmation.RequireUnchanged(before,current,sequence,maximum);RequireTradePoint(current,point);
@@ -292,7 +303,13 @@ namespace LuaActions {
             // The thumb moves during a drag. Verify the stable enclosing slider instead.
             return new UiWidgetSnapshot {Address=slider.Address,Id=slider.Id,Bounds=slider.Bounds,Enabled=slider.Enabled};
         }
-        public void Click(Point point,CancellationToken token){
+        sealed class DisabledTradeClick : Exception {}
+        public void Click(Point point,CancellationToken token){ClickCore(point,token,0);}
+        internal void ClickWhenEnabled(Point point,int sequence,CancellationToken token){
+            try{ClickCore(point,token,sequence);}
+            catch(DisabledTradeClick){log("Trade: skipped one disabled "+(sequence==1?"Buy":"Sell")+" click after two checks.");}
+        }
+        void ClickCore(Point point,CancellationToken token,int sequence){
             if(maxSpeed){
                 CheckRawPoint(point,token);
                 VerifiedInput.Send(sink,point,VerifiedClickKind.MaxSequenceClick,delegate{CheckRawPoint(point,token);},token);
@@ -310,6 +327,16 @@ namespace LuaActions {
             VerifiedInput.Send(sink,point,fastInput?VerifiedClickKind.FastSequenceClick:VerifiedClickKind.SequenceClick,delegate{
                 var p=Check();var fresh=Target(ReadUi(),point,false,"Click",true);
                 if(p.X!=origin.X||p.Y!=origin.Y||p.Z!=origin.Z||fresh.Address!=target.Address||fresh.Id!=target.Id||fresh.Bounds!=target.Bounds)throw new InputTargetChangedException("Trade click target changed.",null);
+                if(sequence!=0&&fresh.Id=="tradeButton"&&!fresh.Enabled){
+                    if(token.WaitHandle.WaitOne(40))token.ThrowIfCancellationRequested();
+                    var again=Check();
+                    var second=Target(ReadUi(),point,false,"Trade button",true);
+                    token.ThrowIfCancellationRequested();
+                    if(!SameControl(fresh,second)||again.X!=origin.X||again.Y!=origin.Y||again.Z!=origin.Z)
+                        throw new InvalidOperationException("Trade target changed during button check.");
+                    if(!second.Enabled)throw new DisabledTradeClick();
+                    fresh=second;
+                }
                 disabled|=!fresh.Enabled;
                 verified=fresh;
             },token);

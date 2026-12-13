@@ -71,7 +71,8 @@ namespace LuaActions {
             Reject(delegate{TradeConfirmation.Send(delegate{var v=View(reads++==0?1000:600);if(reads>1)v.SelectedId=0;return v;},delegate{sent++;},1,CancellationToken.None,null);});
             if(sent!=1)throw new Exception("Buy deselection must stop without replay.");
             reads=0;sent=0;
-            TradeConfirmation.Send(delegate{var v=View(reads++==0?1000:1400,"Sell");v.Owned=reads==1?100:0;if(reads>1){v.SelectedId=0;v.SelectedName="";v.UnitPrice=-1;}return v;},delegate{sent++;},2,CancellationToken.None,null);
+            bool soldOut=TradeConfirmation.Send(delegate{var v=View(reads++==0?1000:1400,"Sell");v.Owned=reads==1?100:0;if(reads>1){v.SelectedId=0;v.SelectedName="";v.UnitPrice=-1;}return v;},delegate{sent++;},2,CancellationToken.None,null);
+            if(!soldOut)throw new Exception("Confirmed final sale must end the click batch.");
             if(sent!=1)throw new Exception("The final sale may deselect the last vial only with the exact gold increase.");
             reads=0;sent=0;
             TradeConfirmation.Send(delegate{var v=View(reads++==0?1000:1400,"Sell");v.Owned=reads<3?200:100;return v;},delegate{sent++;},2,CancellationToken.None,null);
