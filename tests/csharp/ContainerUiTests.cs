@@ -100,6 +100,28 @@ namespace LuaActions {
             Check(!Native.VerifiedDragAvailable,"diagnostic UI detection never enables production dragging");
         }
         static void Reject(Action action,string text){bool failed=false;try{action();}catch(InvalidOperationException){failed=true;}Check(failed,text);}
+        internal static void TradeReads(){
+            var m=new Memory();
+            m.Long(m.Child,Memory.Image+0xB730E8);
+            m.Put(m.Child+0x298,new byte[0x270]);
+            m.Long(m.Child+0x4E0,0x210000);
+            m.Put(0x210000,new byte[0x48]);
+            m.Long(0x210000,Memory.Image+0xB66140);
+            m.Int(0x210040,2854);
+            var point=new Point(620,100);
+            var reader=new ClientUiReader(m.Read,Memory.Image);
+            var outside=reader.Read(new[]{Point.Empty});
+            reader.Verify();
+            int filtered=m.ReadCalls;
+            reader=new ClientUiReader(m.Read,Memory.Image);
+            var inside=reader.Read(new[]{point});
+            reader.Verify();
+            Check(outside.Hit(point).IsItem&&outside.Hit(point).ItemAddress==0&&inside.Hit(point).ItemId==2854&&m.ReadCalls>2*filtered,"trade keeps hit testing with fewer reads outside active slots");
+            m.Flip(0x210040);
+            bool detected=false;
+            try{reader.Verify();}catch(UiSnapshotChangedException){detected=true;}
+            Check(detected,"trade detects changing target item");
+        }
         sealed class Memory {
             public const long Image=0x140000000;
             public long Root=0x200000,Child=0x202000;

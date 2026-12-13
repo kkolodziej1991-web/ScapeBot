@@ -12,7 +12,7 @@ namespace LuaActions {
         public int BuyStartMs {get;set;}
         [Category("Buy / F1"),DisplayName("2. Taking backpack: drag pause (ms)"),Description("Wait before releasing the backpack at the Buy destination. Range: 0-1000 ms.")]
         public int BuyTakeDragMs {get;set;}
-        [Category("Buy / F1"),DisplayName("3. After placing backpack (ms)"),Description("Pause before the first purchase click. Range: 0-60000 ms.")]
+        [Category("Buy / F1"),DisplayName("3. After placing backpack (ms)"),Description("Fallback pause when pickup verification is unavailable. Confirmed pickups continue immediately. Range: 0-60000 ms.")]
         public int BuyAfterTakeMs {get;set;}
         [Category("Buy / Sell"),DisplayName("After each Buy/Sell click (ms)"),Description("Shared pause after each repeated Buy or Sell click. Range: 0-60000 ms.")]
         public int BuyClickGapMs {get;set;}
@@ -20,13 +20,13 @@ namespace LuaActions {
         public int BuyBeforeReturnMs {get;set;}
         [Category("Buy / F1"),DisplayName("6. Returning backpack: drag pause (ms)"),Description("Wait before releasing the backpack in its original position. Range: 0-1000 ms.")]
         public int BuyReturnDragMs {get;set;}
-        [Category("Buy / F1"),DisplayName("7. After returning backpack (ms)"),Description("Pause at the end of each Buy loop. Range: 0-60000 ms.")]
+        [Category("Buy / F1"),DisplayName("7. After returning backpack (ms)"),Description("Fallback pause after return. Confirmed returns continue immediately. Range: 0-60000 ms.")]
         public int BuyEndMs {get;set;}
         [Category("Sell / F2"),DisplayName("1. Before taking backpack (ms)"),Description("Pause at the start of Sell. Range: 0-60000 ms.")]
         public int SellStartMs {get;set;}
         [Category("Sell / F2"),DisplayName("2. Taking backpack: drag pause (ms)"),Description("Wait before releasing the backpack at the Sell destination. Range: 0-1000 ms.")]
         public int SellTakeDragMs {get;set;}
-        [Category("Sell / F2"),DisplayName("3. After placing backpack (ms)"),Description("Pause before the first repeated Sell click. Range: 0-60000 ms.")]
+        [Category("Sell / F2"),DisplayName("3. After placing backpack (ms)"),Description("Fallback pause when pickup verification is unavailable. Confirmed pickups continue immediately. Range: 0-60000 ms.")]
         public int SellAfterTakeMs {get;set;}
         [Category("Sell / F2"),DisplayName("4. After Sell click 1 (ms)"),Description("Pause between Sell clicks 1 and 2. Range: 0-60000 ms.")]
         [Browsable(false)] public int SellAfterClick1Ms {get;set;}
@@ -36,7 +36,7 @@ namespace LuaActions {
         [Browsable(false)] public int SellAfterClick3Ms {get;set;}
         [Category("Sell / F2"),DisplayName("7. Returning backpack: drag pause (ms)"),Description("Wait before releasing the backpack in its original position. Range: 0-1000 ms.")]
         public int SellReturnDragMs {get;set;}
-        [Category("Sell / F2"),DisplayName("8. After returning backpack (ms)"),Description("Optional final pause. Zero retains the original Sell behavior. Range: 0-60000 ms.")]
+        [Category("Sell / F2"),DisplayName("8. After returning backpack (ms)"),Description("Fallback pause after return. Confirmed returns continue immediately. Range: 0-60000 ms.")]
         public int SellEndMs {get;set;}
         public TradeMacroDelays(){
             BackpackReadyTimeoutMs=2000;

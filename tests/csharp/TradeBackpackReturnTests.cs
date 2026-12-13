@@ -46,8 +46,10 @@ namespace LuaActions {
             public void Run(int sequence,CancellationToken token,Action<int,int> progress=null){
                 new TradeMacroEngine(Port,Settings).Run(sequence,token,progress);
             }
-            void CompleteTake(){Move(Tree.Children[0],Tree.Children[1]);Holding=true;}
-            void CompleteReturn(){Move(Tree.Children[1],Tree.Children[0]);Holding=false;Completed++;}
+            UiWidgetSnapshot Storage {get{return Tree.Hit(new Point(110,110));}}
+            UiWidgetSnapshot TradeSlot {get{return Tree.Hit(new Point(210,110));}}
+            void CompleteTake(){Move(Storage,TradeSlot);Holding=true;}
+            void CompleteReturn(){Move(TradeSlot,Storage);Holding=false;Completed++;}
             static void Move(UiWidgetSnapshot from,UiWidgetSnapshot to){to.ItemId=from.ItemId;to.ItemAddress=from.ItemAddress;from.ItemId=0;from.ItemAddress=0;}
         }
         static void ReturnRecovery(){
@@ -113,6 +115,21 @@ namespace LuaActions {
             Check(insertion.Sink.Drags==2&&!insertion.Engine.NeedsReturn&&front.ItemAddress==22&&insertion.Tree.Children[0].ItemAddress==33,
                 "a return inserted at the front can leave a different backpack at the next pickup slot");
 
+            foreach(bool samePanel in new[]{true,false}){
+                var f=new ReturnFixture {Misses=0};
+                var last=f.Tree.Children[0];last.Id="item19";
+                f.Tree.Children.Remove(last);
+                var panel=new UiWidgetSnapshot {Id="contentsPanel",Visible=true,Enabled=true,Bounds=last.Bounds,PaddingBounds=last.Bounds};
+                panel.Children.Add(last);f.Tree.Children.Add(panel);
+                var first=new UiWidgetSnapshot {Id="item0",Address=70,IsItem=true,Visible=true,Enabled=true,ItemAddress=71,ItemId=2854};
+                (samePanel?panel:f.Tree).Children.Add(first);
+                f.BeforeRead=delegate{
+                    if(f.Completed==1){last.ItemId=2860;last.ItemAddress=32;first.ItemAddress=22;}
+                };
+                if(samePanel)f.Engine.Run(1,CancellationToken.None);
+                else Reject(delegate{f.Engine.Run(1,CancellationToken.None);},"unrelated front slot cannot confirm a mixed return");
+                Check(f.Engine.NeedsReturn!=samePanel&&f.Sink.Drags==2&&f.Sink.Clicks==4,"mixed backpacks require front insertion in the correct storage window");
+            }
             var containers=new ReturnFixture();containers.Settings.ContainerSequenceEnabled=true;containers.Settings.ContainerCount=2;containers.Settings.BuyLoops=1;containers.Settings.ContainerSettleMs=50;
             for(int i=0;i<21;i++)containers.Settings.ContainerPoints[i]=new TradeMacroPoint {X=500+i,Y=200};
             var containerEngine=new TradeMacroEngine(containers.Port,containers.Settings);int containerProgress=0;
@@ -121,6 +138,15 @@ namespace LuaActions {
                 "the final backpack return recovers before reporting progress or navigating to another container");
         }
         static void PickupRecovery(){
+            ContainerUiTests.TradeReads();
+            foreach(int mode in new[]{1,2}){
+                var timed=new ReturnFixture {Misses=0,DelayedTake=true,TakeMisses=1};
+                var delays=timed.Settings.Delays;
+                delays.BuyAfterTakeMs=delays.SellAfterTakeMs=delays.BuyEndMs=delays.SellEndMs=500;
+                delays.BuyClickGapMs=5;
+                timed.Run(mode,CancellationToken.None);
+                Check(timed.Completed==1&&timed.Port.ConfiguredWaitMs==20&&timed.TakeAttempts==1,"confirmed transfers skip fixed pauses and preserve four click gaps");
+            }
             foreach(int sequence in new[]{1,2})foreach(bool fast in new[]{false,true})foreach(int missedLoop in new[]{3,20}){
                 var f=new ReturnFixture(fast) {TakeMisses=1,Misses=0,MissTakeLoop=missedLoop};f.Settings.BuyLoops=20;
                 int beforeRetry=-1,progress=0;

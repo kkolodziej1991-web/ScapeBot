@@ -144,7 +144,7 @@ namespace LuaActions {
                 // Never send an automatic reverse drag after cancellation.
                 try{port.Drag(p[sequence==1?0:5].Point,p[sequence==1?1:6].Point,token,sequence==1?d.BuyTakeDragMs:d.SellTakeDragMs,confirmAt:p[sequence==1?3:10].Point);NeedsReturn=true;}
                 catch{NeedsReturn=port.DragMayHaveStarted;throw;}
-                port.Wait(sequence==1?d.BuyAfterTakeMs:d.SellAfterTakeMs,token);
+                AfterMove(sequence==1?d.BuyAfterTakeMs:d.SellAfterTakeMs,token);
                 if(sequence==1){
                     if(settings.SetBuyQuantityMaximum){
                         CurrentAction=prefix+"set Buy quantity to maximum";
@@ -160,7 +160,7 @@ namespace LuaActions {
                     CurrentAction=prefix+"return backpack";
                     port.Wait(d.BuyBeforeReturnMs,token);
                     if(d.ReturnSettleMs>0)port.Wait(d.ReturnSettleMs,token,true);
-                    ReturnBackpack(p[3].Point,p[4].Point,p[0].Point,d.BuyReturnDragMs,token);NeedsReturn=false;port.Wait(d.BuyEndMs,token);
+                    ReturnBackpack(p[3].Point,p[4].Point,p[0].Point,d.BuyReturnDragMs,token);NeedsReturn=false;AfterMove(d.BuyEndMs,token);
                 }else{
                     if(settings.SetSellQuantityMaximum){
                         CurrentAction=prefix+"set Sell quantity to maximum";
@@ -172,7 +172,7 @@ namespace LuaActions {
                     }
                     CurrentAction=prefix+"return backpack";
                     if(d.ReturnSettleMs>0)port.Wait(d.ReturnSettleMs,token,true);
-                    ReturnBackpack(p[10].Point,p[11].Point,p[5].Point,d.SellReturnDragMs,token);NeedsReturn=false;if(d.SellEndMs>0)port.Wait(d.SellEndMs,token);
+                    ReturnBackpack(p[10].Point,p[11].Point,p[5].Point,d.SellReturnDragMs,token);NeedsReturn=false;if(d.SellEndMs>0)AfterMove(d.SellEndMs,token);
                 }
                 if(progress!=null)progress(n+1,loops);
                 if(betweenLoops!=null)betweenLoops(token);
@@ -182,6 +182,10 @@ namespace LuaActions {
             var recovery=port as ITradeBackpackReturnPort;
             if(recovery!=null)recovery.ReturnBackpack(from,to,nextTake,settleMs,token);
             else port.Drag(from,to,token,settleMs);
+        }
+        void AfterMove(int delay,CancellationToken token){
+            var live=port as ClientTradeMacroPort;
+            port.Wait(live!=null&&live.MoveConfirmed?0:delay,token);
         }
         void TradeClick(Point point,int sequence,CancellationToken token){
             if(!settings.ExperimentalConfirmedTrade){port.Click(point,token);return;}
@@ -201,6 +205,7 @@ namespace LuaActions {
         readonly Point? maximumClick;readonly bool maximumClickControl;
         readonly int sourceWaitMs;
         UiWidgetSnapshot recentClick;Point recentPoint;long recentAt,uiTicks;
+        internal bool MoveConfirmed {get;private set;}
         public int UiReads {get;private set;}
         public int ClicksSent {get;private set;}
         public int DragsSent {get;private set;}
@@ -235,7 +240,7 @@ namespace LuaActions {
         }
         static bool ContainsTradeWidget(UiWidgetSnapshot parent,UiWidgetSnapshot hit){if(hit==null)return false;if(parent==hit)return true;foreach(var child in parent.Children)if(ContainsTradeWidget(child,hit))return true;return false;}
         public ClientTradeMacroPort(IClientData client,IWindowActionSink sink,Func<UiWidgetSnapshot> read,Action<string> log=null,bool fastInput=false,Func<long> now=null,bool fewerReads=false,bool maxSpeed=false,bool confirmBackpackSwaps=false,bool quantityShortcut=false,int sourceWaitMs=2000,Point? maximumClick=null,bool maximumClickControl=true){if(sourceWaitMs<0||sourceWaitMs>60000)throw new ArgumentOutOfRangeException("sourceWaitMs");this.maximumClick=maximumClick;this.maximumClickControl=maximumClickControl;this.sourceWaitMs=sourceWaitMs;this.quantityShortcut=quantityShortcut;this.confirmBackpackSwaps=confirmBackpackSwaps;this.maxSpeed=maxSpeed;this.fewerReads=fewerReads||maxSpeed;this.client=client;this.sink=sink;this.read=read;this.log=log??delegate{};this.fastInput=fastInput||maxSpeed;this.now=now??delegate{return Environment.TickCount;};}
-        UiWidgetSnapshot ReadUi(){long started=Stopwatch.GetTimestamp();try{UiReads++;return read();}finally{uiTicks+=Stopwatch.GetTimestamp()-started;}}
+        UiWidgetSnapshot ReadUi(params Point[] points){long started=Stopwatch.GetTimestamp();try{UiReads++;var live=client as ClientData;return live==null?read():live.TradeUi(points);}finally{uiTicks+=Stopwatch.GetTimestamp()-started;}}
         VialTradeView ReadTrade(ClientData data,System.Collections.Generic.HashSet<int> ids){long started=Stopwatch.GetTimestamp();try{UiReads++;return data.VialTrade(ids);}finally{uiTicks+=Stopwatch.GetTimestamp()-started;}}
         PlayerSnapshot Check(){sink.Check();var p=client.Player();PlayerSafety.RequireAlive(p);if(p.Walking||p.Health*100/p.MaxHealth<50)throw new InvalidOperationException("Stand still with sufficient HP while trading.");return p;}
         public void Wait(int ms,CancellationToken token,bool applyInMax=false){
@@ -321,13 +326,13 @@ namespace LuaActions {
         }
         void DragCore(Point from,Point to,CancellationToken token,int settleMs,bool quantitySlider,Point? confirmAt,Point? nextTake){
             if(quantitySlider&&quantityShortcut){QuantityMaximum(from,token);return;}
-            recentClick=null;DragMayHaveStarted=false;token.ThrowIfCancellationRequested();
+            MoveConfirmed=false;recentClick=null;DragMayHaveStarted=false;token.ThrowIfCancellationRequested();
             Point arrival=confirmAt??to;
             UiWidgetSnapshot expectedSource=null,expectedDestination=null;
             if(confirmBackpackSwaps&&!quantitySlider&&maxSpeed){
                 CheckRawPoint(from,token);CheckRawPoint(to,token);
                 CheckRawPoint(arrival,token);
-                var before=ReadUi();expectedSource=Target(before,from,true,"Backpack swap source");
+                var before=ReadUi(from,arrival);expectedSource=Target(before,from,true,"Backpack swap source");
                 expectedDestination=Target(before,arrival,false,"Backpack arrival / take-back slot");
                 if(expectedSource.ItemAddress==0||!expectedDestination.IsItem||expectedDestination.Virtual||expectedSource.ItemAddress==expectedDestination.ItemAddress)
                     throw new InvalidOperationException("Backpack swap needs two distinct visible inventory slots with a readable source item.");
@@ -350,7 +355,7 @@ namespace LuaActions {
             while(true){
                 token.ThrowIfCancellationRequested();var p=Check();
                 if(p.X!=origin.X||p.Y!=origin.Y||p.Z!=origin.Z)throw new InputTargetChangedException("Player moved while waiting for the backpack.",null);
-                tree=ReadUi();
+                tree=ReadUi(from,to,nextTake??arrival);
                 try{source=quantitySlider?SliderTarget(tree,from):Target(tree,from,true,"Drag source");break;}
                 catch(EmptySourceException e){
                     if(ready.ElapsedMilliseconds>=sourceWaitMs)throw new EmptySourceException(e.Message+" Source remained empty after "+ready.ElapsedMilliseconds+" ms; current loop was not skipped and no drag was sent.");
@@ -377,17 +382,19 @@ namespace LuaActions {
                 receiptSlot=Target(tree,receiptPoint,false,nextTake.HasValue?"Next backpack source":"Backpack pickup arrival slot");
                 if(!receiptSlot.IsItem||receiptSlot.Virtual)throw new InvalidOperationException("The backpack arrival/pickup point must be on a visible inventory slot.");
             }
+            var front=nextTake.HasValue&&receiptSlot!=null&&SameControl(destination,receiptSlot)?ContainerFront(tree,receiptSlot):null;
             var drag=sink as ITradeMacroDragSink;if(drag==null)throw new InvalidOperationException("Verified virtual dragging is unavailable.");
             SendDrag(drag,from,to,settleMs,source,destination,origin,quantitySlider,token);
             if(expectedSource!=null)ConfirmSwap(from,arrival,expectedSource,expectedDestination,token);
-            else if(receiptSlot!=null)ConfirmBackpackMove(drag,from,to,receiptPoint,settleMs,source,destination,receiptSlot,origin,nextTake.HasValue,token);
+            else if(receiptSlot!=null)ConfirmBackpackMove(drag,from,to,receiptPoint,settleMs,source,destination,receiptSlot,origin,nextTake.HasValue,token,front);
+            MoveConfirmed=receiptSlot!=null||expectedSource!=null;
         }
         void SendDrag(ITradeMacroDragSink drag,Point from,Point to,int settleMs,UiWidgetSnapshot source,UiWidgetSnapshot destination,PlayerSnapshot origin,bool quantitySlider,CancellationToken token,bool recovery=false){
             token.ThrowIfCancellationRequested();DragMayHaveStarted=true;
             ConfiguredWaitMs+=settleMs;
             if(!drag.DragTrade(from,to,settleMs,delegate{
                 token.ThrowIfCancellationRequested();
-                var p=Check();var current=ReadUi();var a=quantitySlider?SliderTarget(current,from):Target(current,from,true,"Drag source");var b=quantitySlider?SliderTarget(current,to):Target(current,to,false,"Drop target");
+                var p=Check();var current=ReadUi(from,to);var a=quantitySlider?SliderTarget(current,from):Target(current,from,true,"Drag source");var b=quantitySlider?SliderTarget(current,to):Target(current,to,false,"Drop target");
                 if(p.X!=origin.X||p.Y!=origin.Y||p.Z!=origin.Z||a.Address!=source.Address||a.ItemAddress!=source.ItemAddress||a.ItemId!=source.ItemId||a.Bounds!=source.Bounds||b.Address!=destination.Address||b.Id!=destination.Id||b.Bounds!=destination.Bounds)throw new InputTargetChangedException("Trade drag item or target changed.",null);
                 if(recovery&&!SameItem(b,destination))throw new InputTargetChangedException("Trade drag destination item changed.",null);
                 return true;
@@ -396,18 +403,31 @@ namespace LuaActions {
         }
         static bool SameControl(UiWidgetSnapshot a,UiWidgetSnapshot b){return a.Address==b.Address&&a.Id==b.Id&&a.Bounds==b.Bounds&&a.IsItem==b.IsItem&&a.Virtual==b.Virtual;}
         static bool SameItem(UiWidgetSnapshot a,UiWidgetSnapshot b){return a.ItemAddress==b.ItemAddress&&a.ItemId==b.ItemId;}
-        void ConfirmBackpackMove(ITradeMacroDragSink drag,Point from,Point to,Point receiptPoint,int settleMs,UiWidgetSnapshot source,UiWidgetSnapshot destination,UiWidgetSnapshot receiptSlot,PlayerSnapshot origin,bool returning,CancellationToken token){
+        static UiWidgetSnapshot ContainerFront(UiWidgetSnapshot tree,UiWidgetSnapshot slot){
+            var panels=new System.Collections.Generic.List<UiWidgetSnapshot>();
+            tree.Find("contentsPanel",panels);
+            foreach(var panel in panels){
+                var match=panel.Child(slot.Id);
+                if(match==null||!SameControl(match,slot))continue;
+                var first=panel.Child("item0");
+                if(first==null||!first.Visible||!first.Enabled||!first.IsItem||first.Virtual||first.Address==slot.Address)return null;
+                return new UiWidgetSnapshot {Address=first.Address,Id=first.Id,Bounds=first.Bounds,IsItem=true,ItemAddress=first.ItemAddress,ItemId=first.ItemId};
+            }
+            return null;
+        }
+        void ConfirmBackpackMove(ITradeMacroDragSink drag,Point from,Point to,Point receiptPoint,int settleMs,UiWidgetSnapshot source,UiWidgetSnapshot destination,UiWidgetSnapshot receiptSlot,PlayerSnapshot origin,bool returning,CancellationToken token,UiWidgetSnapshot front){
             const int retries=2;
             string action=returning?"return":"pickup";
             // Give an already dispatched move time to appear before considering another drag.
             int observationMs=Math.Max(200,sourceWaitMs);
             bool unchanged=source.ItemAddress!=0&&destination.IsItem&&!destination.Virtual;
+            string detail="";
             for(int attempt=0;;attempt++){
                 var elapsed=Stopwatch.StartNew();
                 while(true){
                     token.ThrowIfCancellationRequested();var p=Check();
                     if(p.X!=origin.X||p.Y!=origin.Y||p.Z!=origin.Z)throw new InputTargetChangedException("Player moved during backpack "+action+".",null);
-                    var tree=ReadUi();
+                    var tree=ReadUi(from,to,receiptPoint);
                     token.ThrowIfCancellationRequested();
                     var currentSource=Target(tree,from,false,"Backpack "+action+" source");
                     var currentDestination=Target(tree,to,false,"Backpack "+action+" destination");
@@ -419,7 +439,15 @@ namespace LuaActions {
                     // The client can recreate an item object when moving it. Pair source
                     // departure with a changed arrival of the same type instead of
                     // requiring its old native address to survive the transfer.
-                    bool arrived=returning||receipt.ItemId==source.ItemId&&!SameItem(receipt,receiptSlot);
+                    bool arrived=!SameItem(receipt,receiptSlot)&&receipt.ItemId==source.ItemId;
+                    if(front!=null&&!arrived){
+                        var currentFront=ContainerFront(tree,receipt);
+                        if(currentFront==null||!SameControl(front,currentFront))throw new InvalidOperationException("Storage container changed during return.");
+                        bool inserted=!SameItem(front,currentFront);
+                        unchanged&=!inserted;
+                        arrived=inserted&&currentFront.ItemId==source.ItemId&&currentFront.ItemAddress!=0
+                            &&receiptSlot.ItemId==0&&currentSource.ItemId==0;
+                    }
                     if(!SameItem(currentSource,source)&&ready&&arrived){
                         if(attempt>0)log("Trade: backpack "+action+" recovered; continuing the same Buy/Sell sequence without repeating trade clicks.");
                         return;
@@ -427,11 +455,14 @@ namespace LuaActions {
                     // Once either endpoint changes, a delayed/partial move is ambiguous.
                     // Never replay it, even if a later snapshot resembles the old state.
                     unchanged&=SameItem(currentSource,source)&&SameItem(currentDestination,destination)&&SameItem(receipt,receiptSlot);
-                    if(elapsed.ElapsedMilliseconds>=observationMs)break;
+                    if(elapsed.ElapsedMilliseconds>=observationMs){
+                        detail=" Source "+source.Id+" ("+source.ItemId+" -> "+currentSource.ItemId+"), arrival "+receipt.Id+" ("+receiptSlot.ItemId+" -> "+receipt.ItemId+").";
+                        break;
+                    }
                     if(token.WaitHandle.WaitOne(20))token.ThrowIfCancellationRequested();
                 }
                 token.ThrowIfCancellationRequested();Check();
-                if(!unchanged||attempt>=retries)throw new InvalidOperationException("Backpack "+action+" not confirmed"+(attempt>0?" after "+attempt+(attempt==1?" retry":" retries"):"")+". Sequence stopped before another backpack or trade click; check the backpack positions.");
+                if(!unchanged||attempt>=retries)throw new InvalidOperationException("Backpack "+action+" not confirmed"+(attempt>0?" after "+attempt+(attempt==1?" retry":" retries"):"")+"."+detail+" Check backpack positions before continuing.");
                 log("Trade: backpack is still at the "+action+" source; retrying the recorded "+action+" drag "+(attempt+1)+"/"+retries+" with normal drag timing. No Buy/Sell clicks repeated.");
                 SendDrag(drag,from,to,settleMs,source,destination,origin,false,token,true);
             }
@@ -504,7 +535,7 @@ namespace LuaActions {
             while(true){
                 CheckRawPoint(from,token);CheckRawPoint(to,token);
                 if(!maxSpeed)Check();
-                var tree=ReadUi();
+                var tree=ReadUi(from,to);
                 currentSource=Target(tree,from,false,"Backpack return/source slot");
                 currentDestination=Target(tree,to,false,"Backpack swap destination");
                 bool arrived=currentDestination.IsItem&&currentDestination.ItemAddress==source.ItemAddress&&currentDestination.ItemId==source.ItemId;

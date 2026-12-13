@@ -72,9 +72,12 @@ namespace LuaActions
         internal CancellationToken UiReadCancellation;
         internal Action UiReadSafetyCheck;
         UiWidgetSnapshot IGroundUiData.GroundUi() {
+            return TradeUi(null);
+        }
+        internal UiWidgetSnapshot TradeUi(Point[] itemPoints) {
             return UiSnapshotRecovery.Read(delegate{return ReadSnapshot(delegate {
                 var reader=new ClientUiReader(delegate(long a,int n){return ReadClient(a,n);},Info.Base,profile);
-                var tree=reader.Read();reader.Verify();return tree;
+                var tree=reader.Read(itemPoints);reader.Verify();return tree;
             },"Game map UI");},UiReadSafetyCheck,UiReadCancellation);
         }
         public ContainerUiSnapshot ContainerUi() {
@@ -157,14 +160,20 @@ namespace LuaActions
             var data=capacity<16?h:StableBytes(Ptr(h,0),(int)length);
             return new UTF8Encoding(false,true).GetString(data,0,(int)length);
         }
-        public UiWidgetSnapshot Read() {
+        public UiWidgetSnapshot Read() {return Read(null);}
+        internal UiWidgetSnapshot Read(Point[] itemPoints) {
             long root=Ptr(StableBytes(image+ClientProfile.Rva(profile,0xF00610),8),0);
-            var node=Walk(root,0,0,true,true);
+            var node=Walk(root,0,0,true,true,itemPoints);
             if(node.Id!="root" || node.Bounds.X!=0 || node.Bounds.Y!=0 || node.Bounds.Width<100 || node.Bounds.Height<100 || node.Bounds.Width>16384 || node.Bounds.Height>16384)
                 throw new InvalidOperationException("UI-Wurzel passt nicht zum Clientprofil.");
             return node;
         }
-        UiWidgetSnapshot Walk(long address,long parent,int depth,bool visible,bool enabled) {
+        static bool NeedsItem(Rectangle bounds,Point[] points){
+            if(points==null)return true;
+            foreach(var point in points)if(bounds.Contains(point))return true;
+            return false;
+        }
+        UiWidgetSnapshot Walk(long address,long parent,int depth,bool visible,bool enabled,Point[] itemPoints) {
             if(depth>40 || seen.Count>=8192 || !seen.Add(address))throw new InvalidOperationException("Invalid or oversized UI tree.");
             var h=Bytes(address,0x298);long vt=Ptr(h,0);
             if(vt<image || vt>=image+ClientProfile.Size(profile) || (parent==0 && vt!=image+ClientProfile.Rva(profile,0xB7F608)) || Ptr(h,0xA8)!=parent)
@@ -178,7 +187,9 @@ namespace LuaActions
             foreach(int p in new[]{top,right,bottom,left})if(Math.Abs((long)p)>16384)throw new InvalidOperationException("Invalid UI padding.");
             w.PaddingBounds=Rectangle.FromLTRB(w.Bounds.Left+left,w.Bounds.Top+top,Math.Max(w.Bounds.Left+left,w.Bounds.Right-right),Math.Max(w.Bounds.Top+top,w.Bounds.Bottom-bottom));
             if(!w.Visible)return w;
-            if(w.IsItem) {
+            // Keep the entire hit-test hierarchy and chat state. Only dereference
+            // inventory objects at the coordinates used by this trade operation.
+            if(w.IsItem && (NeedsItem(w.Bounds,itemPoints)||itemPoints.Length>0&&w.Id=="item0")) {
                 var item=StableBytes(address+0x4E0,8);w.ItemAddress=Ptr(item,0);
                 byte virtualFlag=StableBytes(address+0x500,1)[0];if(virtualFlag>1)throw new InvalidOperationException("Invalid UI item profile.");w.Virtual=virtualFlag!=0;
                 if(w.ItemAddress!=0){var ih=Bytes(w.ItemAddress,0x48);if(Ptr(ih,0)!=image+ClientProfile.Rva(profile,0xB66140))throw new InvalidOperationException("UI-Item verweist auf unbekannten Typ.");w.ItemId=BitConverter.ToUInt16(ih,0x40);GuardRange(w.ItemAddress,ih,0,8);GuardRange(w.ItemAddress,ih,0x40,8);}
@@ -190,7 +201,7 @@ namespace LuaActions
             for(int i=0;i<count;i++) {
                 long block=Ptr(StableBytes(map+((offset+i)&(size-1))*8,8),0);
                 long child=Ptr(StableBytes(block,8),0);
-                w.Children.Add(Walk(child,address,depth+1,w.Visible,w.Enabled));
+                w.Children.Add(Walk(child,address,depth+1,w.Visible,w.Enabled,itemPoints));
             }
             return w;
         }
