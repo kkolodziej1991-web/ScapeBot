@@ -74,6 +74,9 @@ namespace LuaActions
         UiWidgetSnapshot IGroundUiData.GroundUi() {
             return TradeUi(null);
         }
+        internal bool TradeSlotUnchanged(UiWidgetSnapshot slot){
+            return ClientUiReader.SameSlot(slot,delegate(long address,int count){return ReadClient(address,count);});
+        }
         internal UiWidgetSnapshot TradeUi(Point[] itemPoints) {
             return UiSnapshotRecovery.Read(delegate{return ReadSnapshot(delegate {
                 var reader=new ClientUiReader(delegate(long a,int n){return ReadClient(a,n);},Info.Base,profile);
@@ -168,6 +171,13 @@ namespace LuaActions
                 throw new InvalidOperationException("UI-Wurzel passt nicht zum Clientprofil.");
             return node;
         }
+        const int ItemOffset=0x4E0;
+        // A hint for scheduling the next snapshot only. Never authorize input from this read.
+        internal static bool SameSlot(UiWidgetSnapshot slot,Func<long,int,byte[]> read){
+            if(!slot.IsItem||slot.Virtual||slot.Address<65536||slot.Address>0x7fffffffffffL-ItemOffset-8)return false;
+            var data=read(slot.Address+ItemOffset,8);
+            return data!=null&&data.Length==8&&Ptr(data,0)==slot.ItemAddress;
+        }
         static bool NeedsItem(Rectangle bounds,Point[] points){
             if(points==null)return true;
             foreach(var point in points)if(bounds.Contains(point))return true;
@@ -190,7 +200,7 @@ namespace LuaActions
             // Keep the entire hit-test hierarchy and chat state. Only dereference
             // inventory objects at the coordinates used by this trade operation.
             if(w.IsItem && (NeedsItem(w.Bounds,itemPoints)||itemPoints.Length>0&&w.Id=="item0")) {
-                var item=StableBytes(address+0x4E0,8);w.ItemAddress=Ptr(item,0);
+                var item=StableBytes(address+ItemOffset,8);w.ItemAddress=Ptr(item,0);
                 byte virtualFlag=StableBytes(address+0x500,1)[0];if(virtualFlag>1)throw new InvalidOperationException("Invalid UI item profile.");w.Virtual=virtualFlag!=0;
                 if(w.ItemAddress!=0){var ih=Bytes(w.ItemAddress,0x48);if(Ptr(ih,0)!=image+ClientProfile.Rva(profile,0xB66140))throw new InvalidOperationException("UI-Item verweist auf unbekannten Typ.");w.ItemId=BitConverter.ToUInt16(ih,0x40);GuardRange(w.ItemAddress,ih,0,8);GuardRange(w.ItemAddress,ih,0x40,8);}
             }

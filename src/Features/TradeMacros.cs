@@ -31,6 +31,7 @@ namespace LuaActions {
         public bool ExperimentalQueuedBuy;
         public bool SkipDisabledClicks;
         public bool MinimalDelays;
+        public bool MonitorTradeSlots;
         internal TradeMacroSettings ForRun(){
             var run=Copy();
             if(!MinimalDelays)return run;
@@ -259,6 +260,33 @@ namespace LuaActions {
         UiWidgetSnapshot recentClick;Point recentPoint;long recentAt,uiTicks;
         internal bool MoveConfirmed {get;private set;}
         public int UiReads {get;private set;}
+        internal Func<UiWidgetSnapshot,bool> SlotProbe;
+        internal int ProbeReads,ProbeRefreshes,ProbeFallbacks;
+        internal void WaitForSlotChange(long remaining,CancellationToken token,params UiWidgetSnapshot[] slots){
+            if(SlotProbe==null){
+                if(token.WaitHandle.WaitOne(20))token.ThrowIfCancellationRequested();
+                return;
+            }
+            // Only observe while a move is pending. Rebuild the tree periodically
+            // even if the client replaces a widget or reuses its item address.
+            var watch=Stopwatch.StartNew();
+            long limit=Math.Min(80,remaining);
+            while(watch.ElapsedMilliseconds<limit){
+                token.ThrowIfCancellationRequested();sink.Check();
+                for(int index=0;index<slots.Length;index++){
+                    var slot=slots[index];
+                    if(index==2&&slot.Address==slots[1].Address)continue;
+                    try{
+                        ProbeReads++;
+                        if(!SlotProbe(slot)){ProbeRefreshes++;return;}
+                    }catch(InvalidOperationException){
+                        ProbeFallbacks++;SlotProbe=null;return;
+                    }
+                }
+                int delay=(int)Math.Min(10,limit-watch.ElapsedMilliseconds);
+                if(delay>0&&token.WaitHandle.WaitOne(delay))token.ThrowIfCancellationRequested();
+            }
+        }
         public int ClicksSent {get;private set;}
         public int DragsSent {get;private set;}
         public long ConfiguredWaitMs {get;private set;}
@@ -429,7 +457,8 @@ namespace LuaActions {
                 catch(EmptySourceException e){
                     if(ready.ElapsedMilliseconds>=sourceWaitMs)throw new PickupTimeout(e.Message+" Source remained empty after "+ready.ElapsedMilliseconds+" ms; current loop was not skipped and no drag was sent.");
                     if(!waiting){log("Trade: waiting up to "+sourceWaitMs+" ms for the backpack source slot to update; no drag sent.");waiting=true;}
-                    if(token.WaitHandle.WaitOne(20))token.ThrowIfCancellationRequested();
+                    if(SlotProbe!=null)WaitForSlotChange(sourceWaitMs-ready.ElapsedMilliseconds,token,Target(tree,from,false,"Empty pickup slot"));
+                    else if(token.WaitHandle.WaitOne(20))token.ThrowIfCancellationRequested();
                 }
             }
             if(waiting)log("Trade: backpack source became available after "+ready.ElapsedMilliseconds+" ms; continuing the same loop with one drag.");
@@ -493,6 +522,7 @@ namespace LuaActions {
             string detail="";
             for(int attempt=0;;attempt++){
                 var elapsed=Stopwatch.StartNew();
+                if(SlotProbe!=null)WaitForSlotChange(observationMs,token,source,destination,receiptSlot);
                 while(true){
                     token.ThrowIfCancellationRequested();var p=Check();
                     if(p.X!=origin.X||p.Y!=origin.Y||p.Z!=origin.Z)throw new InputTargetChangedException("Player moved during backpack "+action+".",null);
@@ -528,7 +558,7 @@ namespace LuaActions {
                         detail=" Source "+source.Id+" ("+source.ItemId+" -> "+currentSource.ItemId+"), arrival "+receipt.Id+" ("+receiptSlot.ItemId+" -> "+receipt.ItemId+").";
                         break;
                     }
-                    if(token.WaitHandle.WaitOne(20))token.ThrowIfCancellationRequested();
+                    WaitForSlotChange(observationMs-elapsed.ElapsedMilliseconds,token,currentSource,currentDestination,receipt);
                 }
                 token.ThrowIfCancellationRequested();Check();
                 if(!unchanged||attempt>=retries)throw new InvalidOperationException("Backpack "+action+" not confirmed"+(attempt>0?" after "+attempt+(attempt==1?" retry":" retries"):"")+"."+detail+" Check backpack positions before continuing.");

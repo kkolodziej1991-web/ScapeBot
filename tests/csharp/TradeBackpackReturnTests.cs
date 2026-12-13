@@ -138,6 +138,35 @@ namespace LuaActions {
                 "the final backpack return recovers before reporting progress or navigating to another container");
         }
         static void PickupRecovery(){
+            foreach(bool monitored in new[]{false,true}){
+                var test=new ReturnFixture {Misses=0};
+                var clock=new System.Diagnostics.Stopwatch();
+                test.Sink.AfterDrag=delegate{clock.Restart();};
+                Action update=delegate{
+                    if(!clock.IsRunning||clock.ElapsedMilliseconds<60)return;
+                    clock.Stop();
+                    bool taken=test.Sink.Drags==1;
+                    var a=test.Tree.Children[0];var b=test.Tree.Children[1];
+                    a.ItemAddress=taken?0:22;a.ItemId=taken?0:2854;
+                    b.ItemAddress=taken?22:0;b.ItemId=taken?2854:0;
+                };
+                test.BeforeRead=update;
+                if(monitored)test.Port.SlotProbe=delegate(UiWidgetSnapshot slot){
+                    update();return test.Tree.Children[slot.Address==2?0:1].ItemAddress==slot.ItemAddress;
+                };
+                test.Engine.Run(1,CancellationToken.None);
+                Check(test.Sink.Drags==2&&test.Sink.Clicks==4&&!test.Engine.NeedsReturn,"60 ms simulated transfers, monitor="+monitored+", full reads="+test.Port.UiReads+", slot reads="+test.Port.ProbeReads);
+            }
+            var fallback=new ReturnFixture {Misses=0};
+            fallback.Port.SlotProbe=delegate{throw new InvalidOperationException();};
+            fallback.Engine.Run(1,CancellationToken.None);
+            Check(fallback.Port.ProbeFallbacks==1&&fallback.Completed==1&&fallback.Sink.Drags==2,"failed monitor falls back without another drag");
+            using(var cancelProbe=new CancellationTokenSource()){
+                var stopped=new ReturnFixture {Misses=0};
+                stopped.Port.SlotProbe=delegate{cancelProbe.Cancel();return true;};
+                try{stopped.Engine.Run(1,cancelProbe.Token);}catch(OperationCanceledException){}
+                Check(stopped.Sink.Drags==1&&stopped.Sink.Clicks==0&&stopped.Engine.NeedsReturn,"Stop during slot monitoring blocks trading");
+            }
             foreach(int sequence in new[]{1,2}){
                 var fast=new ReturnFixture(true){TakeMisses=1,Misses=1};
                 fast.Settings.Delays=new TradeMacroDelays {ReturnSettleMs=100};

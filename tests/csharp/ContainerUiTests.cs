@@ -117,6 +117,11 @@ namespace LuaActions {
             var inside=reader.Read(new[]{point});
             reader.Verify();
             Check(outside.Hit(point).IsItem&&outside.Hit(point).ItemAddress==0&&inside.Hit(point).ItemId==2854&&m.ReadCalls>2*filtered,"trade keeps hit testing with fewer reads outside active slots");
+            int before=m.ReadCalls;
+            Check(ClientUiReader.SameSlot(inside.Hit(point),m.Read)&&m.ReadCalls==before+1,"monitor samples a slot in one read");
+            m.Long(m.Child+0x4E0,0);
+            Check(!ClientUiReader.SameSlot(inside.Hit(point),m.Read),"monitor signals source departure");
+            m.Long(m.Child+0x4E0,0x210000);
             m.Flip(0x210040);
             bool detected=false;
             try{reader.Verify();}catch(UiSnapshotChangedException){detected=true;}
