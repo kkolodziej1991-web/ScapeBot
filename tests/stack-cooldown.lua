@@ -9,6 +9,22 @@ local function fixture()
  tile(w,101,100).items={{id=410,instance='ground'},{id=2889,instance='splash'},{id=2853,instance='unknown-top',container=true,dragTop=true},{id=4272,instance='lower',container=true}}
  return p,s,w,lower
 end
+do
+ local p,s,w,c=fixture();c.createdAt=0
+ tile(w,101,100).items[3].dragTop=nil
+ local a=Hunt.next(p,s,w,0)
+ check(a.kind=='wait' and not c.retryAt,'missing fresh top waits without a click or long cooldown')
+ w.healingBlocksMovement=true
+ check(Hunt.next(p,s,w,100).kind=='wait','healing keeps priority during stack observation')
+ w.healingBlocksMovement=false
+ tile(w,101,100).items={{id=4272,instance='lower',container=true,dragTop=true}}
+ a=Hunt.next(p,s,w,750)
+ check(a.kind=='loot' and a.corpse==c,'recovered player loots newly exposed corpse')
+ p,s,w,c=fixture();c.createdAt=0
+ tile(w,101,100).items[3].dragTop=nil
+ Hunt.next(p,s,w,0);Hunt.next(p,s,w,301)
+ check(c.stackWatch and c.retryAt==30301,'persistently ambiguous stack remains protected')
+end
 local p,s,w,c=fixture()
 Hunt.next(p,s,w,0)
 w.player.y=101

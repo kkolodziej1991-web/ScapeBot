@@ -174,7 +174,8 @@ namespace LuaActions {
                 fast.Settings.ExperimentalQueuedBuy=true;
                 var run=fast.Settings.ForRun();
                 new TradeMacroEngine(fast.Port,run).Run(sequence,CancellationToken.None);
-                Check(fast.Completed==1&&fast.Sink.Clicks==4&&fast.Sink.Bursts==0&&fast.Port.ConfiguredWaitMs==20&&fast.Sink.Drags==4&&!fast.TakeSpeeds[1]&&!fast.ReturnSpeeds[1],"minimal timing preserves both recovery checks and sequential clicks");
+                Check(fast.Port.ConfiguredWaitMs==(sequence==1?60:20),"minimal mode adds 10 ms per Buy click and keeps Sell timing unchanged");
+                Check(fast.Completed==1&&fast.Sink.Clicks==4&&fast.Sink.Bursts==0&&fast.Sink.Drags==4&&!fast.TakeSpeeds[1]&&!fast.ReturnSpeeds[1],"minimal timing preserves both recovery checks and sequential clicks");
                 Check(run.ExperimentalFastInput&&run.ExperimentalFewerReads&&!run.ExperimentalMaxSpeed&&run.Delays.BackpackReadyTimeoutMs==2000&&run.ContainerSettleMs==300&&fast.Settings.Delays.ReturnSettleMs==100&&fast.Settings.ExperimentalQueuedBuy,"minimal timing keeps original settings and timeouts");
             }
             var middle=new ReturnFixture {Misses=0};

@@ -347,6 +347,7 @@ namespace LuaActions
         public Size ClientSize { get { return bounds.Size; } }
         void IVerifiedContainerScrollSink.ScrollContainer(Point point,int delta,Action verify,CancellationToken token){CheckInput();CheckControls();token.ThrowIfCancellationRequested();if(!new Rectangle(Point.Empty,bounds.Size).Contains(point))throw new InvalidOperationException("Scroll point outside the client.");Point target=new Point(bounds.X+point.X,bounds.Y+point.Y);Action guarded=delegate{CheckInput();verify();};if(virtualClicks){Virtual(token).Scroll(target,delta,guarded,token);return;}MouseAction(target,delegate{Native.ScrollContainer(window,target,delta,Check,guarded,token);},token);}
         internal bool ReducedTradeMouseMoves {get;set;}
+        internal bool HuntRuneTiming {get;set;}
         VirtualMouse Virtual(CancellationToken token,bool reduceMoveRefresh=false) {if(actionDelayMs>0)ActionWaitScope.Wait(actionDelayMs,token);Check();CheckControls();token.ThrowIfCancellationRequested();return Native.VirtualMouseFor(window,Check,token,background,pid,allowVirtualCursorMovement,reduceMoveRefresh);}
         public Bitmap Capture(Rectangle relative) { Check(); return Native.Capture(window, pid, relative); }
         public bool TryCancelWalk()
@@ -395,7 +396,8 @@ namespace LuaActions
             if(kind==VerifiedClickKind.AlchemyStart){CheckInput();CheckControls();token.ThrowIfCancellationRequested();if(point.X<0||point.Y<0||point.X>=bounds.Width||point.Y>=bounds.Height)throw new ArgumentException("Alchemy click is outside the game window.");Point target=new Point(bounds.X+point.X,bounds.Y+point.Y);if(virtualClicks){var clock=Stopwatch.StartNew();Virtual(token).DoubleRight(target,verifyBeforePress,delegate{return clock.ElapsedMilliseconds;},token);return;}MouseAction(target,delegate{Native.DoubleRightClick(window,target,Check,verifyBeforePress,token);},token);return;}
             bool quickRune=fastRunes&&VerifiedInput.IsRune(kind);
             bool fast=VerifiedInput.UsesLootTiming(kind);
-            ClickCore(point.X,point.Y,VerifiedInput.Button(kind),quickRune?8:VerifiedInput.HoldMs(kind),token,verifyBeforePress,fast,kind==VerifiedClickKind.TargetAttack||kind==VerifiedClickKind.MovingLoot,quickRune||kind==VerifiedClickKind.FastSequenceClick,kind==VerifiedClickKind.MovingLoot,kind==VerifiedClickKind.MaxSequenceClick,kind==VerifiedClickKind.MaxSequenceClick&&ReducedTradeMouseMoves);
+            int hold=quickRune?8:VerifiedInput.HoldMs(kind,virtualClicks && HuntRuneTiming);
+            ClickCore(point.X,point.Y,VerifiedInput.Button(kind),hold,token,verifyBeforePress,fast,kind==VerifiedClickKind.TargetAttack||kind==VerifiedClickKind.MovingLoot,quickRune||kind==VerifiedClickKind.FastSequenceClick,kind==VerifiedClickKind.MovingLoot,kind==VerifiedClickKind.MaxSequenceClick,kind==VerifiedClickKind.MaxSequenceClick&&ReducedTradeMouseMoves);
         }
         void ClickCore(int x,int y,string button,int holdMs,CancellationToken token,Action verifyBeforePress=null,bool accelerate=false,bool verifyRelease=false,bool quickClick=false,bool movingLoot=false,bool maxInput=false,bool reduceMoveRefresh=false)
         {

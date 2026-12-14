@@ -13,6 +13,66 @@ local p={diagonalWalking=false,route={{x=104,y=100,z=7}},loot={enabled=false},sk
 local function session(w,profile)
     local s=Hunt.session();s.routeStartResolved=true;Hunt.next(profile or p,s,w,0);return s
 end
+do
+    local clear=world(7)
+    tile(clear,101,101).walkable=false
+    local first=session(clear)
+    assert(first.terrainGraph.routeMisses==1,'optimal clean route skips a redundant field search')
+    tile(clear,101,100).walkable=false
+    p.passableShortcuts=false
+    assert(session(clear).terrainGraph.routeMisses==1,'disabled shortcuts skip a redundant field search')
+    p.passableShortcuts=true
+    assert(session(clear).terrainGraph.routeMisses==2,'detour still compares an enabled shortcut')
+    p.passableShortcuts=nil
+end
+do
+    -- Two observations on the same static floor, with an unseen strip
+    -- between them. The destination is known but initially disconnected.
+    local goal={x=62544,y=31763,z=6}
+    local profile={diagonalWalking=false,passableShortcuts=false,
+        route={{x=62537,y=31797,z=6},{x=62524,y=31774,z=6},goal,{x=62590,y=31765,z=6}}}
+    local function view(x,y)
+        local w={player={x=x,y=y,z=6,health=100,maxHealth=100,mana=0},targetId=0,creatures={},tiles={}}
+        for dy=-6,6 do for dx=-8,8 do
+            w.tiles[#w.tiles+1]={x=x+dx,y=y+dy,z=6,walkable=true,stepable=true,blocksSight=false,items={}}
+        end end
+        return w
+    end
+    local s=Hunt.session();s.index=3;s.routeStartResolved=true
+    Hunt.next(profile,s,view(62552,31768),0)
+    local x,y=62524,31775
+    s.checkpoint={x=x,y=y,z=6};s.recoveryTried=true
+    local enclosed=view(x,y)
+    for _,t in ipairs(enclosed.tiles) do
+        if math.abs(t.x-x)+math.abs(t.y-y)==1 then t.walkable=false;t.stepable=false end
+    end
+    assert(Hunt.next(profile,s,enclosed,10).kind=='wait','no intermediate step through a sealed exit')
+    local occupied=view(x,y)
+    occupied.creatures={{kind='player',id=28,name='Other',x=x+1,y=y,z=6,healthPercent=100}}
+    local detour=Hunt.next(profile,s,occupied,20)
+    assert(detour.kind=='step' and detour.key~='RIGHT','visible approach respects an occupied tile')
+    for i=1,32 do
+        local w=view(x,y)
+        local a=Hunt.next(profile,s,w,i*180)
+        assert(a.kind=='step' and s.index==3 and not s.recovery,'must keep walking toward disconnected waypoint 3')
+        local d=moves[a.key];x=x+d[1];y=y+d[2]
+        assert(tile(w,x,y).walkable,'intermediate movement requires a visible walkable tile')
+    end
+    assert(x==goal.x and y==goal.y,'recovery reaches the exact destination')
+    Hunt.next(profile,s,view(x,y),6000)
+    assert(s.index==4,'advance only after waypoint 3 is reached')
+    bot.log('PASS: disconnected observations recover waypoint 3 in 32 steps on unchanged terrain')
+end
+do
+    local w=world(7)
+    local goal=tile(w,104,100)
+    goal.walkable=false;goal.stepable=false
+    local s=session(w)
+    Hunt.next(p,s,w,5100)
+    assert(s.routeRetryAt>5100,'blocked waypoint backs off')
+    goal.walkable=true
+    assert(Hunt.next(p,s,w,5110).key=='RIGHT','new evidence interrupts route retry cooldown')
+end
 local function query(s,w,goal,fields,diagonal,blocked)
     local cached={player=w.player,tiles=s.terrainList,creatures=w.creatures,_terrainGraph=s.terrainGraph,_cacheRoute=true,_pathBlocked=blocked}
     local fresh={player=w.player,tiles=s.terrainList,creatures=w.creatures,_terrainGraph=s.terrainGraph,_pathBlocked=blocked}

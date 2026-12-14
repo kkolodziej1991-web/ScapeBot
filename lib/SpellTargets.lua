@@ -41,7 +41,7 @@ end
 function SpellTargets.plan(p,s,w,now,target,offer)
     if not s.spellTarget and not SpellTargets.enabled(p) then return nil end
     local pending=s.spellTarget
-    if pending and (w.healingBlocksSpells or w.player.z~=pending.z) then
+    if pending and (w.healingBlocksSpells or w.reserveRune or w.player.z~=pending.z) then
         SpellTargets.cancel(s,now,'healing or floor change');return nil
     end
     if not pending and (p.focusTarget or s.spellFocusId) and s.focus and w.targetId~=s.focus.id then return nil end

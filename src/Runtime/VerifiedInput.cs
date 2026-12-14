@@ -26,7 +26,9 @@ namespace LuaActions {
                 default: throw new ArgumentOutOfRangeException("kind");
             }
         }
-        internal static int HoldMs(VerifiedClickKind kind) {
+        internal static int HoldMs(VerifiedClickKind kind,bool virtualHunt=false) {
+            if(virtualHunt && kind==VerifiedClickKind.RuneUse)return 40;
+            if(virtualHunt && kind==VerifiedClickKind.RuneSelf)return 35;
             return kind==VerifiedClickKind.MovingLoot||kind==VerifiedClickKind.MaxSequenceClick?0:kind==VerifiedClickKind.FastSequenceClick?8:kind==VerifiedClickKind.RuneSelfMoving ? 10 : kind==VerifiedClickKind.FoodUse ? 100 : Button(kind)=="right" ? 75 : kind==VerifiedClickKind.RuneSelf ? 50 : 25;
         }
         internal static bool UsesLootTiming(VerifiedClickKind kind) {

@@ -224,6 +224,17 @@ bot.log('Combat plus loot fixture: median='..samples[15]..' ms; p95='..samples[2
                 Console.WriteLine("PASS: target death at 3 ms interrupts a 40 ms wait at 5 ms (8x shorter programmed wait)");
                 time=0;FastTargeting.ObserveWait(17,baseline,data.World,delegate{},delegate{return time;},delegate(int ms,CancellationToken token){time+=ms;},CancellationToken.None);
                 if(time!=17)throw new Exception("Unchanged combat skipped its bounded wait.");
+                foreach(Action<WorldSnapshot> change in new Action<WorldSnapshot>[] {
+                    w=>w.Player.Health--,w=>w.Player.Mana--,w=>w.Player.Walking=!w.Player.Walking,
+                    w=>w.Creatures[0].X++,w=>w.Creatures[0].HealthPercent--,w=>w.TargetId++,
+                    w=>w.Creatures=new CreatureSnapshot[0]
+                }) {
+                    time=0;
+                    FastTargeting.ObserveWait(40,baseline,delegate{var w=data.World();if(time>=7)change(w);return w;},
+                        delegate{},delegate{return time;},delegate(int ms,CancellationToken token){time+=ms;},CancellationToken.None);
+                    if(time!=10)throw new Exception("Combat change failed to wake the next observation.");
+                }
+                Console.WriteLine("PASS: movement, vitals, damage and target changes wake the planner on the next poll");
                 using(var stop=new CancellationTokenSource()){stop.Cancel();bool cancelled=false;try{FastTargeting.ObserveWait(40,baseline,data.World,delegate{},delegate{return time;},delegate{},stop.Token);}catch(OperationCanceledException){cancelled=true;}if(!cancelled)throw new Exception("Combat wait ignored stop.");}
                 Console.WriteLine("PASS: combat observation waits retain unchanged-scene deadlines and cancellation");
             }

@@ -21,7 +21,10 @@ do
     w.player.walking=true
     a=Hunt.next(p,s,w,150)
     check(a.optionalAttack and a.selectTarget==mob and s.focus.id==eye.id,'one adjacent attack retains the distant Beholder goal')
-    check(Hunt.next(p,s,w,510).kind=='wait','no repeated attack during the same approach')
+    local path=s.focus.approachPath
+    a=Hunt.next(p,s,w,510)
+    check(a.kind=='step' and a.pursuitId==17 and a.key=='RIGHT' and path and s.focus.approachPath==path,
+        'prepare next priority step while walking without repeating side attack')
     w.player.walking=false
     a=Hunt.next(p,s,w,520)
     check(a.kind=='step' and a.key=='RIGHT','failed side attack does not retry or divert the route')
@@ -37,6 +40,33 @@ do
     p.focusPursuitMaxNearby=6;w.creatures[2]=nil;s=Hunt.session()
     a=Hunt.next(p,s,w,900)
     check(a.kind=='step' and a.key=='RIGHT','empty approach advances before distant selection')
+    local original=s.focus.approachPath
+    w.player.x=101;w.player.walking=true;w.targetId=17
+    a=Hunt.next(p,s,w,950)
+    check(a.kind=='step' and a.pursuitId==17 and a.key=='RIGHT' and s.focus.approachPath==original,
+        'confirmed target reuses the remaining path from the next tile during movement')
+    w.creatures[2]={id=19,name='Skeleton',kind='monster',healthPercent=100,x=102,y=100,z=7}
+    a=Hunt.next(p,s,w,1000)
+    check(a.kind=='step' and a.key~='RIGHT' and s.focus.approachPath~=original,'new blocker invalidates the pursuit path')
+    w.creatures[2]=nil;eye.x=101;eye.y=105
+    a=Hunt.next(p,s,w,1050)
+    check(a.kind=='step' and a.key=='DOWN' and a.pursuitId==17,'moving Beholder changes prepared direction')
+    local changed=s.focus.approachPath
+    a=Hunt.next(p,s,w,1650)
+    check(a.kind=='step' and changed and changed~=s.focus.approachPath,'unchanged pursuit refreshes after 600 ms')
+    w.healingBlocksMovement=true
+    check(Hunt.next(p,s,w,1700).kind~='step','healing interrupts prepared pursuit')
+end
+do
+    local p,s,w=fixture()
+    p.loot.enabled=false;p.skin.enabled=false;s.queue={};w.targetId=17
+    local idle=Hunt.next(p,s,w,100)
+    check(idle.observeUntil==140,'stationary combat observes the scene until its bounded deadline')
+    s.spellTimes[1]=128;w.sharedCooldownUntil=119
+    check(Hunt.next(p,s,w,110).observeUntil==119,'shared cooldown wakes the combat planner')
+    check(Hunt.next(p,s,w,120).observeUntil==128,'attack cooldown wakes the combat planner')
+    w.player.walking=true
+    check(not Hunt.next(p,s,w,125).observeUntil,'walking does not use the stationary wait')
 end
 local function own(s,w,c)
     Hunt.result({loot={enabled=true}},s,{kind='loot',corpse=c},'pending',0,w)

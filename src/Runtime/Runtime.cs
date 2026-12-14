@@ -140,7 +140,7 @@ function World.skin(corpse, view, key) return yield({'skin', corpse, view, key o
 function World.loot(corpse, view, onPass, gap, foodNames, eatFood, foodInterval, movingRightClick) return yield({'loot', corpse, view, onPass, gap, foodNames or '', eatFood or false, foodInterval or 60000, movingRightClick or false}) end
 function World.lootStack(corpse, view) return yield({'lootStack', corpse, view}) end
 function World.moveCorpse(corpse, view, destination) return yield({'moveCorpse', corpse, view, destination}) end
-function World.step(key, minHealthPercent, stairs, explicitRouteDiagonal, emergencyLava, clearRoute) return yield({'step', key, minHealthPercent or 40, stairs or false, explicitRouteDiagonal or false, emergencyLava or false, clearRoute or false}) end
+function World.step(key, minHealthPercent, stairs, explicitRouteDiagonal, emergencyLava, clearRoute, pursuitId) return yield({'step', key, minHealthPercent or 40, stairs or false, explicitRouteDiagonal or false, emergencyLava or false, clearRoute or false, pursuitId or 0}) end
 function World.rightClickPlayer() return yield({'rightClickPlayer'}) end
 function World.ropeUp(itemId, minHealthPercent) return yield({'ropeUp', itemId, minHealthPercent or 40}) end
 function World.healing(enabled, key, threshold, cooldown, stopThreshold) return yield({'healing', enabled, key or '2', threshold or 50, cooldown or 1000, stopThreshold or 40}) end
@@ -414,7 +414,7 @@ end",null,"runtime profiling hooks");
                             var castPlayer=client.Player();CheckVitals(castPlayer,token);
                             if(castPlayer.Health*100/castPlayer.MaxHealth<recoveryThreshold) {reply=DynValue.False;break;}
                         }
-                        if (healing != null && healing.BlocksSpells) { reply=DynValue.False; break; }
+                        if (healing != null && healing.BlocksCast) { reply=DynValue.False; break; }
                         if(!args.Get(3).IsNil()) {
                             var expectedTarget=args.Get(3);
                             if(expectedTarget.Type!=DataType.Number || expectedTarget.Number<1 || expectedTarget.Number>UInt32.MaxValue || Math.Floor(expectedTarget.Number)!=expectedTarget.Number)throw new ArgumentException("Invalid spell target identity.");
@@ -422,6 +422,13 @@ end",null,"runtime profiling hooks");
                             if(!SpellTargetStillSelected((uint)expectedTarget.Number,spellRange,token)) {reply=DynValue.False;break;}
                         }
                         string spellKey=Text(args,2); Native.ParseKey(spellKey);
+                        // Target validation and potion input can outlive the earlier HP sample.
+                        if(healing!=null && client!=null) {
+                            var latest=client.Player();CheckVitals(latest,token,false);
+                            if(healing.BlocksCast || latest.Health*100/latest.MaxHealth<recoveryThreshold) {
+                                reply=DynValue.False;break;
+                            }
+                        }
                         sink.Key(spellKey,15,token);
                         if(healing!=null) healing.SpellSent();
                         log("Spell: hotkey " + spellKey); reply=DynValue.True; break;

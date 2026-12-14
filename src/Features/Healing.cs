@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Drawing;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 namespace LuaActions
 {
@@ -199,13 +200,17 @@ namespace LuaActions
             try {return use ? (Dynamic ? ResolveRune(client) : new Point(RuneX,RuneY)) : ResolveSelf(client);}
             catch(InvalidOperationException e) {throw new RuneTargetChanged(use,e);}
         }
-        void ClickRune(IClientData client,IActionSink sink,PlayerSnapshot expected,bool use,CancellationToken token) {
-            var point=ResolvePoint(client,use);
+        internal string LastTiming {get;private set;}
+        long slotMs,selfMs,verifySlotMs,verifySelfMs,rightMs,leftMs,armWaitMs;
+        void ClickRune(IClientData client,IActionSink sink,PlayerSnapshot expected,bool use,Point point,CancellationToken token) {
+            var click=Stopwatch.StartNew();
             if(VerifiedInput.Available(sink)) {
                 VerifiedInput.Send(sink,point,use ? VerifiedClickKind.RuneUse : AllowWalking ? VerifiedClickKind.RuneSelfMoving : VerifiedClickKind.RuneSelf,delegate {
+                    long start=click.ElapsedMilliseconds;
                     var current=client.Player();
                     if(current.Health<=0 || expected.Z!=current.Z || (!AllowWalking && (current.Walking || expected.X!=current.X || expected.Y!=current.Y)))throw new PlayerMoved(use);
                     var fresh=ResolvePoint(client,use);
+                    if(use)verifySlotMs=click.ElapsedMilliseconds-start;else verifySelfMs=click.ElapsedMilliseconds-start;
                     if((use||!AllowWalking||MovingTilePitch<8) ? fresh!=point : Math.Abs(fresh.X-point.X)>MovingTilePitch*0.3||Math.Abs(fresh.Y-point.Y)>MovingTilePitch*0.3)throw new RuneTargetChanged(use,new InvalidOperationException("Runen- oder Charakterziel hat sich vor dem Klick verschoben."));
                 },token);
             } else {
@@ -215,6 +220,7 @@ namespace LuaActions
                 if(timed!=null)timed.RuneClick(point.X,point.Y,use ? "right" : "left",token);
                 else sink.Click(point.X,point.Y,use ? "right" : "left",token);
             }
+            if(use)rightMs=click.ElapsedMilliseconds-verifySlotMs;else leftMs=click.ElapsedMilliseconds-verifySelfMs;
         }
         public void Validate()
         {
@@ -225,6 +231,9 @@ namespace LuaActions
         }
         internal bool Use(IClientData client,IActionSink sink,CancellationToken token)
         {
+            LastTiming=null;
+            slotMs=selfMs=verifySlotMs=verifySelfMs=rightMs=leftMs=armWaitMs=0;
+            var timer=Stopwatch.StartNew();
             Validate();
             LastFailure=null;
             var live=sink as IWindowActionSink;
@@ -243,12 +252,35 @@ namespace LuaActions
             sink.Check();
             try {
                 cleanupPending=true;
-                ClickRune(client,sink,p,true,token);
-                ActionWaitScope.Wait(RuneArmDelayMs,token);
+                long start=timer.ElapsedMilliseconds;
+                var slot=ResolvePoint(client,true);
+                slotMs=timer.ElapsedMilliseconds-start;
+                ClickRune(client,sink,p,true,slot,token);
+                // Use the arm interval for the initial stationary map lookup.
+                // Moving targets need the latest walk offset after the wait.
+                token.ThrowIfCancellationRequested();
+                Point self=Point.Empty;
+                bool prepare=AutoSelf && !AllowWalking && VerifiedInput.Available(sink);
+                start=timer.ElapsedMilliseconds;
+                if(prepare)self=ResolvePoint(client,false);
+                selfMs=timer.ElapsedMilliseconds-start;
+                var remaining=RuneArmDelayMs-(int)selfMs;
+                start=timer.ElapsedMilliseconds;
+                if(remaining>0)ActionWaitScope.Wait(remaining,token);
+                armWaitMs=timer.ElapsedMilliseconds-start;
+                token.ThrowIfCancellationRequested();
                 sink.Check(); var after=client.Player();
                 if (after.Health<=0 || p.Z!=after.Z || (!AllowWalking && (after.Walking || p.X!=after.X || p.Y!=after.Y))){LastFailure=p.Z!=after.Z?"floor changed during rune use":"movement interrupted stationary-only UH";return false;}
-                ClickRune(client,sink,p,false,token);
-                cleanupPending=false; return true;
+                if(!prepare) {
+                    start=timer.ElapsedMilliseconds;
+                    self=ResolvePoint(client,false);
+                    selfMs=timer.ElapsedMilliseconds-start;
+                }
+                ClickRune(client,sink,p,false,self,token);
+                cleanupPending=false;
+                LastTiming="Rune timing (ms): total="+timer.ElapsedMilliseconds+" slot="+slotMs+" verifySlot="+verifySlotMs+
+                    " rightInput="+rightMs+" self="+selfMs+" armWait="+armWaitMs+" verifySelf="+verifySelfMs+" leftInput="+leftMs;
+                return true;
             }
             catch(PlayerMoved e) {
                 // No rune button was pressed if its initial precondition failed.
@@ -276,6 +308,34 @@ namespace LuaActions
         long nextRuneFailureLog;
         string lastRuneFailure;
         bool low, useRune;
+        const int SharedCooldownMs=1000;
+        struct Loss { public long At; public double Percent; }
+        readonly Queue<Loss> losses=new Queue<Loss>();
+        double previousHealth,previousMax,recentLoss;
+        long previousSample;
+        internal bool ReserveRune {get;private set;}
+        internal bool BlocksCast {get{return ReserveRune || BlocksSpells;}}
+        internal long SharedCooldownUntil {get{return Math.Max(nextHeal,spellCooldownUntil);}}
+
+        // Reserve the shared cooldown for one more burst plus a small margin.
+        // Repeated reads at unchanged HP do not amplify the measured loss.
+        void ObserveDamage(PlayerSnapshot p,long time,double percent)
+        {
+            if(rune==null)return;
+            const int window=SharedCooldownMs+250;
+            if(previousMax!=p.MaxHealth || time-previousSample>window || p.Health>=p.MaxHealth) {
+                losses.Clear();recentLoss=0;
+            } else {
+                while(losses.Count>0 && time-losses.Peek().At>=window)recentLoss-=losses.Dequeue().Percent;
+                if(p.Health<previousHealth) {
+                    double loss=(previousHealth-p.Health)*100.0/p.MaxHealth;
+                    recentLoss+=loss;
+                    losses.Enqueue(new Loss {At=time,Percent=loss});
+                }
+            }
+            previousHealth=p.Health;previousMax=p.MaxHealth;previousSample=time;
+            ReserveRune=percent<100 && percent<=threshold+Math.Max(10.0,recentLoss+5.0);
+        }
         readonly int manaAbove;
         public HealingController(IClientData client, IActionSink sink, Func<long> now, Action<string> log, string key, int threshold, int cooldown, RuneHealingSettings rune = null, int manaAbove = -1)
         {
@@ -289,7 +349,7 @@ namespace LuaActions
         public bool BlocksSpells { get { return low || now() < nextHeal || now()<spellCooldownUntil; } }
         internal int ThresholdPercent {get{return threshold;}}
         public bool BlocksMovement { get { return (useRune && low && now()>=Math.Max(nextHeal,spellCooldownUntil)) || now()<runeSettleUntil; } }
-        public void SpellSent() { spellCooldownUntil=now()+1000; }
+        public void SpellSent() { spellCooldownUntil=now()+SharedCooldownMs; }
         public bool WaitingForRecovery(PlayerSnapshot p, int stopThreshold)
         {
             double percent=p.MaxHealth>0 ? p.Health*100/p.MaxHealth : 0;
@@ -307,7 +367,9 @@ namespace LuaActions
             if (snapshot==null && time<nextRead) return;
             var p=snapshot ?? client.Player(); nextRead=time+100;
             PlayerSafety.RequireAlive(p);
-            low=p.Health*100/p.MaxHealth<threshold;
+            double percent=p.Health*100.0/p.MaxHealth;
+            low=percent<threshold;
+            ObserveDamage(p,time,percent);
             if (manaAbove>=0 && (Double.IsNaN(p.Mana) || Double.IsInfinity(p.Mana) || p.Mana<0)) throw new InvalidOperationException("Invalid mana data; healing stopped.");
             useRune=rune!=null && (manaAbove<0 || p.Mana<=manaAbove);
             if (!allowUse || !low || time<nextHeal || time<spellCooldownUntil) return;
@@ -323,8 +385,9 @@ namespace LuaActions
                 runeSettleUntil=now()+200;
             }
             else sink.Key(key,15,token);
-            spellCooldownUntil=now()+1000;
+            spellCooldownUntil=now()+SharedCooldownMs;
             nextHeal=now()+cooldown;Uses++;
+            if(useRune && rune.LastTiming!=null)log(rune.LastTiming);
             log("Heilung: " + (!useRune ? "Taste " + key : "Rune rechts, Charakter links geklickt") + " (HP " + Math.Round(p.Health*100/p.MaxHealth,1) + " %).");
         }
     }

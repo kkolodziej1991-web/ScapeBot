@@ -80,6 +80,30 @@ namespace LuaActions
         public static void Run()
         {
             MouseSafetyTests.Run();
+            {
+                var test=new Fixture {Health=60};long clock=0;
+                var runeGuard=new HealingController(test,test,()=>clock,delegate{},"",50,1250,Rune());
+                runeGuard.Check(test.Player(),CancellationToken.None);
+                Check(runeGuard.BlocksCast && !runeGuard.BlocksMovement && !runeGuard.BlocksSpells && test.Events.Count==0,
+                    "60% reserves a 50% rune without premature healing or stopping movement");
+                test.Health=95;runeGuard.Check(test.Player(),CancellationToken.None);
+                Check(!runeGuard.BlocksCast,"healthy player can cast");
+                clock=100;test.Health=84;runeGuard.Check(test.Player(),CancellationToken.None);
+                clock=350;test.Health=73;runeGuard.Check(test.Player(),CancellationToken.None);
+                Check(runeGuard.BlocksCast,"two recent hits reserve the shared cooldown above the fixed buffer");
+                clock=1350;runeGuard.Check(test.Player(),CancellationToken.None);
+                Check(!runeGuard.BlocksCast,"old hits age out and offense resumes");
+                test.Health=49;runeGuard.Check(test.Player(),CancellationToken.None);
+                Check(runeGuard.Uses==1 && runeGuard.BlocksCast,"crossing threshold still triggers immediate rune use");
+                var lateDrop=new Fixture {HasTarget=true};
+                lateDrop.BeforeTileRead=delegate {lateDrop.Health=74;};
+                new Runner(lateDrop,delegate{},new CaveConfig(),lateDrop).Run(Setup+"assert(not World.cast('F',17,3))",CancellationToken.None);
+                Check(lateDrop.TileReads>0 && lateDrop.Events.Count==0,"HP drop during target validation suppresses the damage key");
+                var near=new Fixture {Health=75};
+                new Runner(near,delegate(string msg){if(msg=="hit")near.Health=64;},new CaveConfig(),near)
+                    .Run(Setup+"assert(not World.cast('F'));bot.log('hit');assert(not World.cast('F'))",CancellationToken.None);
+                Check(String.Join("|",near.Events.ToArray())=="right:700,150|left:400,300","reserved cooldown remains available for the next hit");
+            }
             var walkingFixture=new Fixture {Walking=true,Ground=Map(),Ui=new ContainerUiSnapshot {ClientBounds=new Rectangle(0,0,800,600)}};walkingFixture.Ui.Windows.Add(RuneWindow(5,600));var walkingRune=DynamicRune();walkingRune.AllowWalking=true;Check(walkingRune.Use(walkingFixture,walkingFixture,CancellationToken.None)&&walkingFixture.Events.Contains("left:400,300")&&!walkingFixture.Events.Contains("cancel"),"opt-in walking UH uses live map centre without cancelling movement");walkingFixture.Events.Clear();walkingRune.AllowWalking=false;Check(!walkingRune.Use(walkingFixture,walkingFixture,CancellationToken.None)&&walkingFixture.Events.Count==0,"stationary-only rune use remains the default");
             foreach(var kind in new[]{VerifiedClickKind.RuneUse,VerifiedClickKind.RuneSelf}) {
                 var late=new Fixture {Health=60};late.BeforeClickPress=delegate(VerifiedClickKind action){if(action==kind)late.Walking=true;};
@@ -237,6 +261,19 @@ namespace LuaActions
             Check(captured.Dynamic && captured.RuneItemId==3160 && captured.RuneContainerId==5 && captured.RuneSlot==2 && captured.RuneX==703 && captured.SelfX==400 && captured.SelfY==300,"F10 capture binds the hovered item identity and derives self from the live map centre");
             var dynamicRune=DynamicRune();var dynamicGuard=new RuneGuardSink(dynamicFixture,delegate{return dynamicRune;},delegate{});
             Check(dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None) && String.Join("|",dynamicFixture.Events.ToArray())=="right:703,115|left:400,300","dynamic rune use resolves the current item slot and automatic self target");
+            Check(dynamicRune.LastTiming.Contains("verifySlot=") && dynamicRune.LastTiming.Contains("verifySelf=") &&
+                dynamicRune.LastTiming.Contains("armWait="),"rune timing separates both verifications and the remaining arm wait");
+            Check(VerifiedInput.HoldMs(VerifiedClickKind.RuneUse,true)==40 && VerifiedInput.HoldMs(VerifiedClickKind.RuneSelf,true)==35 &&
+                VerifiedInput.HoldMs(VerifiedClickKind.TargetAttack,true)==VerifiedInput.HoldMs(VerifiedClickKind.TargetAttack),
+                "virtual hunt reduces rune holds by 50 ms without changing attack clicks");
+            dynamicFixture.Events.Clear();
+            int selfReads=0;
+            dynamicRune.CalibrationValidator=delegate {if(++selfReads==2)throw new InvalidOperationException("map covered");};
+            Check(!dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None) && selfReads==2 &&
+                String.Join("|",dynamicFixture.Events.ToArray())=="right:703,115|cancel" && dynamicRune.LastTiming==null,
+                "changed map after arm-time preparation cancels before self click");
+            dynamicRune.CalibrationValidator=null;
+            dynamicFixture.TargetId=17; // The preceding simulated cursor cancellation clears attack focus.
             dynamicFixture.Events.Clear();dynamicFixture.Ui.Windows[0].Container.Id=7;dynamicRune.RuneContainerId=5;
             Check(dynamicRune.Use(dynamicFixture,dynamicGuard,CancellationToken.None) && dynamicRune.RuneContainerId==7 && dynamicFixture.Events[0]=="right:703,115","dynamic rune safely rebinds a uniquely matching reopened backpack");
             dynamicFixture.Events.Clear();dynamicFixture.BeforeClickPress=delegate(VerifiedClickKind kind){if(kind==VerifiedClickKind.RuneUse)dynamicFixture.Ui.Windows[0].Slots[2].Bounds.Offset(-34,0);};

@@ -87,7 +87,9 @@ namespace LuaActions
                 // are considered while this animation finishes. No extra key
                 // or no-progress evidence is produced by this cooperative yield.
                 if(walkingBudgetMs>0 && now()>=nextCheck) {
-                    if(!continuing || now()-started>=100 || !RouteStillClear())return false;
+                    // A normal straight step can exceed 100 ms. Keep its
+                    // direction ready while polling threats and vitals.
+                    if(!continuing || now()-started>=250 || !RouteStillClear())return false;
                     nextCheck=now()+walkingBudgetMs;
                 }
                 else wait(PollMs, token);

@@ -3,6 +3,16 @@ using System.Diagnostics;
 using System.Threading;
 
 namespace LuaActions {
+    // A widget can be detached while its parent is being enumerated.
+    // Only the trade return reader opts into retrying this validation failure.
+    internal sealed class UiWidgetMismatchException : InvalidOperationException {
+        internal UiWidgetMismatchException():base("UI-Objekt oder Elternverknuepfung unpassend."){}
+        internal static bool CausedByMismatch(Exception error) {
+            for(var e=error;e!=null;e=e.InnerException)
+                if(e is UiWidgetMismatchException)return true;
+            return false;
+        }
+    }
     // A verified tree changed while being read; never return its partial data.
     internal sealed class UiSnapshotChangedException : InvalidOperationException {
         public UiSnapshotChangedException(string message):base(message){}

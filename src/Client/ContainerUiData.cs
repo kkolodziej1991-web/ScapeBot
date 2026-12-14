@@ -187,7 +187,7 @@ namespace LuaActions
             if(depth>40 || seen.Count>=8192 || !seen.Add(address))throw new InvalidOperationException("Invalid or oversized UI tree.");
             var h=Bytes(address,0x298);long vt=Ptr(h,0);
             if(vt<image || vt>=image+ClientProfile.Size(profile) || (parent==0 && vt!=image+ClientProfile.Rva(profile,0xB7F608)) || Ptr(h,0xA8)!=parent)
-                throw new InvalidOperationException("UI-Objekt oder Elternverknuepfung unpassend.");
+                throw new UiWidgetMismatchException();
             for(int i=0x88;i<=0x90;i++)if(h[i]>1)throw new InvalidOperationException("Invalid UI state.");
             GuardRange(address,h,0,8);GuardRange(address,h,0x60,16);GuardRange(address,h,0x88,9);GuardRange(address,h,0xA8,8);
             var w=new UiWidgetSnapshot {Address=address,Id=Name(address,h),Bounds=Rect(h,0x60),Visible=visible && h[0x8A]!=0 && h[0x8F]==0,Enabled=enabled && h[0x89]!=0,Phantom=h[0x8D]!=0,IsItem=vt==image+ClientProfile.Rva(profile,0xB730E8)};

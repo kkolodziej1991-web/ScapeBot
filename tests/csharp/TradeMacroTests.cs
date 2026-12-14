@@ -453,6 +453,64 @@ namespace LuaActions {
             Check(!TradeMacrosPanel.ValidKey(System.Windows.Forms.Keys.F3)&&TradeMacrosPanel.ValidKey(System.Windows.Forms.Keys.Control|System.Windows.Forms.Keys.F3),"plain F3 cannot start trading while existing modified F3 bindings remain valid");
         }
         static void ConfirmedSwaps(){
+            {
+                var scene=Tree();var input=new Sink();bool mismatch=false;
+                input.AfterDrag=delegate{
+                    scene.Children[0].ItemId=0;scene.Children[0].ItemAddress=0;
+                    scene.Children[1].ItemId=2854;scene.Children[1].ItemAddress=55;
+                };
+                var port=new ClientTradeMacroPort(new Client(),input,delegate{
+                    if(mismatch){mismatch=false;scene.Children[1].ItemAddress=66;throw new UiWidgetMismatchException();}
+                    return scene;
+                });
+                var bag=new Point(110,110);var top=new Point(210,110);
+                port.Drag(bag,top,CancellationToken.None,0,confirmAt:top);
+                mismatch=true;
+                Reject(()=>port.ReturnBackpack(top,bag,bag,0,CancellationToken.None),"first recovered return read must match the confirmed pickup");
+                Check(input.Down==1,"substituted backpack never receives a return drag");
+            }
+            foreach(int failureAt in new[]{1,2,3,4}){
+                var scene=Tree();var input=new Sink();int reads=0;
+                input.AfterDrag=delegate{
+                    scene.Children[0].ItemId=0;scene.Children[0].ItemAddress=0;
+                    scene.Children[1].ItemId=2854;scene.Children[1].ItemAddress=22;
+                };
+                var port=new ClientTradeMacroPort(new Client(),input,delegate{
+                    if(++reads==failureAt)throw new InvalidOperationException("Game map UI: unstable after 3 read attempts.",new UiWidgetMismatchException());
+                    return scene;
+                });
+                port.ReturnBackpack(new Point(110,110),new Point(210,110),new Point(210,110),0,CancellationToken.None);
+                Check(port.MoveConfirmed&&input.Drags==1&&input.Down==1&&input.Clicks==0&&reads==5,
+                    "transient UI mismatch at return read "+failureAt+" resumes one verified drag without repeating trade input");
+            }
+            {
+                var scene=Tree();var input=new Sink();int reads=0;
+                var port=new ClientTradeMacroPort(new Client(),input,delegate{
+                    if(++reads==2){scene.Children[0].ItemAddress=99;throw new UiWidgetMismatchException();}
+                    return scene;
+                });
+                Reject(()=>port.ReturnBackpack(new Point(110,110),new Point(210,110),new Point(210,110),0,CancellationToken.None),
+                    "replacement backpack during UI recovery is rejected");
+                Check(input.Down==0,"changed return source prevents mouse-down");
+            }
+            {
+                var scene=Tree();var input=new Sink();int reads=0;
+                var port=new ClientTradeMacroPort(new Client(),input,delegate{
+                    if(++reads==4)throw new UiWidgetMismatchException();
+                    return scene;
+                },sourceWaitMs:10);
+                Reject(()=>port.ReturnBackpack(new Point(110,110),new Point(210,110),new Point(210,110),0,CancellationToken.None),
+                    "uncertain return after snapshot interruption stops");
+                Check(input.Drags==1&&input.Down==1,"uncertain return never replays a drag");
+            }
+            using(var cancel=new CancellationTokenSource()){
+                var input=new Sink();
+                var port=new ClientTradeMacroPort(new Client(),input,delegate{cancel.Cancel();throw new UiWidgetMismatchException();});
+                bool stopped=false;
+                try{port.ReturnBackpack(new Point(110,110),new Point(210,110),new Point(210,110),0,cancel.Token);}
+                catch(OperationCanceledException){stopped=true;}
+                Check(stopped&&input.Down==0,"stop interrupts return snapshot recovery before input");
+            }
             var retryTree=Tree();retryTree.Children[0].ItemId=0;retryTree.Children[0].ItemAddress=0;
             int retryReads=0;var retrySink=new Sink();
             retrySink.AfterDrag=delegate{retryTree.Children[0].ItemId=0;retryTree.Children[0].ItemAddress=0;retryTree.Children[1].ItemId=2854;retryTree.Children[1].ItemAddress=22;};

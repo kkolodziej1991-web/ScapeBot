@@ -10,6 +10,18 @@ local function add(s,w,x,y,id)
  for _,t in ipairs(w.tiles) do if t.x==x and t.y==y then t.items={{id=c.id,instance=id,container=true,dragTop=true}} end end
  return c
 end
+do
+ local p,s,w=setup();local c=add(s,w,101,100,'heal')
+ local a={kind='loot',corpse=c}
+ Hunt.result(p,s,a,'pending',0)
+ w.lootOwner='101:100:7:6301:heal';w.lootPhase='AwaitingTransfer';w.lootAgeMs=100
+ Hunt.result(p,s,a,'healing-pause',50)
+ w.healingBlocksMovement=true
+ check(Hunt.next(p,s,w,60).kind=='wait' and s.lootOwner==c and c.lootPending and not c.failures,'UH pause preserves owned transfer without charging a failure')
+ w.healingBlocksMovement=false
+ local resume=Hunt.next(p,s,w,700)
+ check(resume.kind=='loot' and resume.corpse==c and not c.looted,'after UH resume the owned corpse and verify pending transfer')
+end
 local p,s,w=setup();local old=add(s,w,103,100,'old');local owner=add(s,w,101,101,'bag')
 s.localPickup={corpse=old,started=0}
 Hunt.result(p,s,{kind='loot',corpse=owner},'pending',0)

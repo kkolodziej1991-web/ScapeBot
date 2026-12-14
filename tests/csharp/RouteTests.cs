@@ -332,6 +332,19 @@ namespace LuaActions
                 Check(rejected && stopped.HealKeys==0,"cancelled healing sends no key");
             }
             var flowing=new Fixture { Duration=240 }; var flowStepper=flowing.Stepper();
+            {
+                var previous=new WorldSnapshot {Player=new PlayerSnapshot {Z=7,Walking=true},
+                    Creatures=new[]{new CreatureSnapshot {Id=17,Kind="monster",X=4,Z=7,HealthPercent=90}}};
+                var eye=new CreatureSnapshot {Id=17,Kind="monster",X=4,Z=7,HealthPercent=70};
+                var fresh=new WorldSnapshot {Player=new PlayerSnapshot {Z=7},Creatures=new[]{eye}};
+                Check(Runner.PursuitUnchanged(previous,fresh,17),"settled chase remains valid after damage");
+                eye.X++;
+                Check(!Runner.PursuitUnchanged(previous,fresh,17),"movement of the target invalidates pending input");
+                eye.X--;eye.Removed=true;
+                Check(!Runner.PursuitUnchanged(previous,fresh,17),"lost target cancels prepared movement");
+                eye.Removed=false;fresh.Creatures=new[]{eye,new CreatureSnapshot {Id=18,Kind="monster",X=1,Z=7,HealthPercent=100}};
+                Check(!Runner.PursuitUnchanged(previous,fresh,17),"new monster forces fresh pursuit decision");
+            }
             Check(flowStepper.Step("RIGHT",40,CancellationToken.None,true) && flowing.Time==15 && flowing.Player().Walking,"observed tile change releases Lua planning before the walking animation finishes");
             flowing.Time+=80; // Simulated map read and planner work overlaps the current animation.
             Check(flowStepper.Step("RIGHT",40,CancellationToken.None,true) && flowing.Keys==2 && flowing.IssuedAt>=240 && flowing.IssuedAt<250,"next planned movement starts at settlement without adding planner time afterward or queuing keys");
@@ -351,8 +364,11 @@ namespace LuaActions
             var longWalk=new Fixture {Duration=240};var boundedRouteStep=longWalk.Stepper();
             boundedRouteStep.RouteStillClear=delegate {return true;};
             boundedRouteStep.Step("RIGHT",40,CancellationToken.None,true,25);
-            Check(!boundedRouteStep.Step("RIGHT",40,CancellationToken.None,true,25) && longWalk.Time==115 && longWalk.Keys==1,
-                "clear route returns to full planning after 100 ms");
+            Check(boundedRouteStep.Step("RIGHT",40,CancellationToken.None,true,25) && longWalk.IssuedAt==240 && longWalk.Keys==2,
+                "straight 240 ms animation avoids a mid-step planning interruption");
+            longWalk.Duration=500;
+            Check(!boundedRouteStep.Step("RIGHT",40,CancellationToken.None,true,25) && longWalk.Time==505 && longWalk.Keys==2,
+                "clear route returns to full planning after 250 ms");
             responsiveStep.Step("RIGHT",40,CancellationToken.None,true);
             Check(!responsiveStep.Step("RIGHT",40,CancellationToken.None,true,25) && responsive.Time==40 && responsive.Keys==1 && responsiveStep.NoProgressFrom==null,
                 "combat movement returns to planning within 25 ms without a duplicate key or false blockage");

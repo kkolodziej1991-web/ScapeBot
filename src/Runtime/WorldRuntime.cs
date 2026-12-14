@@ -13,6 +13,23 @@ namespace LuaActions
         readonly RouteToolInput routeToolInput=new RouteToolInput();
         long nextRouteToolLog;
         PositionStepper worldStepper;
+        internal static bool PursuitUnchanged(WorldSnapshot before,WorldSnapshot current,uint id)
+        {
+            if(before==null || current==null || current.Player.Walking || before.TargetId!=current.TargetId ||
+                before.Player.X!=current.Player.X || before.Player.Y!=current.Player.Y || before.Player.Z!=current.Player.Z)return false;
+            // The chase is valid only for the observed target and local pressure.
+            var positions=new System.Collections.Generic.Dictionary<uint,CreatureSnapshot>();
+            foreach(var c in before.Creatures)
+                if(c.Kind=="monster" && !c.Removed && c.HealthPercent>0 && c.Z==before.Player.Z)positions[c.Id]=c;
+            if(!positions.ContainsKey(id))return false;
+            foreach(var c in current.Creatures) {
+                if(c.Kind!="monster" || c.Removed || c.HealthPercent<=0 || c.Z!=current.Player.Z)continue;
+                CreatureSnapshot previous;
+                if(!positions.TryGetValue(c.Id,out previous) || previous.X!=c.X || previous.Y!=c.Y || previous.Name!=c.Name)return false;
+                positions.Remove(c.Id);
+            }
+            return positions.Count==0;
+        }
         static bool QuietRoute(WorldSnapshot world)
         {
             if(world==null || world.TargetId!=0 || world.Creatures==null)return false;
@@ -33,7 +50,7 @@ namespace LuaActions
             catch(InvalidOperationException) {sink.Check();return false;}
             catch(System.ComponentModel.Win32Exception) {sink.Check();return false;}
             CheckVitals(fresh.Player,token);
-            if(fresh.Player.Health*100/fresh.Player.MaxHealth<recoveryThreshold || healing!=null && healing.BlocksSpells)return false;
+            if(fresh.Player.Health*100/fresh.Player.MaxHealth<recoveryThreshold || healing!=null && healing.BlocksCast)return false;
             if(fresh.TargetId!=id)return false;
             foreach(var c in fresh.Creatures)
                 if(c.Id==id && c.Kind=="monster" && !c.Removed && c.HealthPercent>0 && c.Z==fresh.Player.Z &&
@@ -192,6 +209,7 @@ namespace LuaActions
                     sink.Key("F2",15,token); return DynValue.True;
                 }
                 PlayerSnapshot mapBlockedFrom=null;
+                uint pursuitId=args.Get(8).Type==DataType.Number?(uint)args.Get(8).Number:0;
                 bool extended=false;
                 stepper.RouteStillClear=null;
                 if(!stairs && !requestedDiagonal && !args.Get(6).Boolean && args.Get(7).Type==DataType.Boolean &&
@@ -222,6 +240,7 @@ namespace LuaActions
                     // has to be walkable and unoccupied.
                     if (diagonal && !explicitRouteDiagonal && (!stepMap.Tile(p.X+dx,p.Y,p.Z).Walkable || !stepMap.Tile(p.X,p.Y+dy,p.Z).Walkable)) { mapBlockedFrom=p; return false; }
                     var freshWorld=stepWorld.World();
+                    if(pursuitId!=0 && !PursuitUnchanged(lastCombatObservation,freshWorld,pursuitId))return false;
                     if(extended && !QuietRoute(freshWorld))return false;
                     foreach (var c in freshWorld.Creatures)
                         if (!c.Removed && c.HealthPercent>0 && c.Kind!="self" && c.Z==p.Z &&
@@ -282,7 +301,17 @@ namespace LuaActions
             var data = client as IWorldData; var map = client as IMapData;
             if (data == null || map == null) throw new InvalidOperationException("This client adapter does not support world and map data.");
             if(action=="combatWait") {
-                FastTargeting.ObserveWait(Number(args,2,0,2000),lastCombatObservation,delegate{using(Measure("Read","combatWait world observation"))return data.World();},delegate{sink.Check();CheckVitals(token);},delegate{return worldClock.ElapsedMilliseconds;},delegate(int ms,CancellationToken ct){ActionWaitScope.Wait(ms,ct,WaitReason(args));},token);
+                var baseline=lastCombatObservation;
+                var reason=WaitReason(args);
+                FastTargeting.ObserveWait(Number(args,2,0,2000),baseline,delegate {
+                    WorldSnapshot observed;
+                    using(Measure("Read","combatWait world observation"))observed=data.World();
+                    if(baseline==null || observed.Player.Health!=baseline.Player.Health ||
+                        observed.Player.MaxHealth!=baseline.Player.MaxHealth || observed.Player.Walking!=baseline.Player.Walking)
+                        CheckVitals(observed.Player,token);
+                    return observed;
+                },delegate{sink.Check();CheckVitals(token);},delegate{return worldClock.ElapsedMilliseconds;},
+                    delegate(int ms,CancellationToken ct){ActionWaitScope.Wait(ms,ct,reason);},token);
                 return DynValue.Nil;
             }
             if(action=="acquireTarget") {
@@ -372,6 +401,14 @@ namespace LuaActions
             if (action == "tile") return DynValue.NewTable(TileTable(script, map.Tile(Number(args, 2, 0, 65534), Number(args, 3, 0, 65534), Number(args, 4, 0, 15))));
             if (action == "moveCorpse") return MoveCorpse(args,data,map,token);
             var corpseArg=action=="loot" ? args.Get(2).Table : null;
+            // A rune may have run between the Lua decision and dispatch.
+            // Do not advance or clear an owned transfer while healing settles.
+            if(corpseArg!=null && healing!=null) {
+                var vitals=client.Player();
+                CheckVitals(vitals,token);
+                if(healing.BlocksMovement || vitals.Health*100/vitals.MaxHealth<recoveryThreshold)
+                    return DynValue.NewString("healing-pause");
+            }
             bool specialCorpse=corpseArg!=null && ((corpseArg.Get("novelMonster").Type==DataType.Boolean && corpseArg.Get("novelMonster").Boolean) ||
                 (corpseArg.Get("lootPriority").Type==DataType.Boolean && corpseArg.Get("lootPriority").Boolean));
             bool specialOnlyLoot=lootOptions!=null && !lootOptions.Enabled && lootOptions.SpecialLootWhenGoldOnly && specialCorpse;
@@ -563,6 +600,8 @@ namespace LuaActions
             Set(state,"healingRecoveryPending",RecoveryPending(check,recoveryThreshold));
             Set(state,"observedAtMs",worldClock.ElapsedMilliseconds);Set(state,"observationSpanMs",worldClock.ElapsedMilliseconds-observationStarted);
             plannedPosition=p;
+            Set(state,"reserveRune",healing!=null && healing.ReserveRune);
+            if(healing!=null)Set(state,"sharedCooldownUntil",healing.SharedCooldownUntil);
             if(failedStepFrom!=null) {
                 var failed=Position(script,failedStepFrom.X,failedStepFrom.Y,failedStepFrom.Z);
                 Set(failed,"key",failedStepKey);Set(failed,"sequence",failedStepSequence);Set(failed,"timeout",failedStepTimeout);

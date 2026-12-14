@@ -344,9 +344,7 @@ local function ensureTerrainGraph(s)
     s.terrainGraph=graph
     return graph
 end
-local function routeEntry(graph,entry,start,goal,allowed,blocked,blockedCount,diagonal)
-    if not entry or entry.revision~=graph.updates or entry.blockedCount~=blockedCount then return nil end
-    for k in pairs(blocked) do if not entry.blocked[k] then return nil end end
+local function validSuffix(entry,start,goal,allowed,blocked,diagonal)
     local index=entry.positions[start.x+start.y*65536]
     if not index or index>=#entry.nodes then return nil end
     local remaining=#entry.nodes-index;local nextNode=entry.nodes[index+1]
@@ -369,9 +367,16 @@ local function routeEntry(graph,entry,start,goal,allowed,blocked,blockedCount,di
         end
         previous=node
     end
+    return nextNode.move,remaining,index
+end
+local function routeEntry(graph,entry,start,goal,allowed,blocked,blockedCount,diagonal)
+    if not entry or entry.revision~=graph.updates or entry.blockedCount~=blockedCount then return nil end
+    for k in pairs(blocked) do if not entry.blocked[k] then return nil end end
+    local move,remaining,index=validSuffix(entry,start,goal,allowed,blocked,diagonal)
+    if not move then return nil end
     graph.routeHits=(graph.routeHits or 0)+1
     if index>1 then graph.routeSuffixHits=(graph.routeSuffixHits or 0)+1 end
-    return nextNode.move,remaining
+    return move,remaining
 end
 local function cachedRoute(graph,cacheKey,start,goal,allowed,blocked,blockedCount,diagonal)
     local cache=graph.pathCache;if not cache then return nil end
@@ -394,12 +399,17 @@ local function rememberRoute(context,node,policy)
     local reverse={};local current=node
     while current do reverse[#reverse+1]=current;current=current.parent end
     if #reverse~=node.steps+1 then return end
-    local entry={context=context.key,revision=context.graph.updates,blocked=context.blocked,blockedCount=context.blockedCount,
+    local entry={context=context.key,revision=context.graph and context.graph.updates,blocked=context.blocked,blockedCount=context.blockedCount,
         nodes={},positions={},policy=policy,steps=node.steps}
     for i=#reverse,1,-1 do
         local at=reverse[i];local numeric=at.x+at.y*65536
         entry.nodes[#entry.nodes+1]={x=at.x,y=at.y,numeric=numeric,move=at.move}
         entry.positions[numeric]=#entry.nodes
+    end
+    if context.pursuit then
+        entry.expires=context.expires
+        context.pursuit.approachPath=entry
+        return
     end
     local graph=context.graph;local cache=graph.pathCache
     if not cache then cache={entries={},order={},steps=0};graph.pathCache=cache end
@@ -412,7 +422,7 @@ local function rememberRoute(context,node,policy)
         if discarded then cache.steps=cache.steps-discarded.steps;cache.entries[oldest]=nil end
     end
 end
-function Hunt.path(world, goal, range, acceptable, explore, allowFields, diagonal)
+function Hunt.path(world, goal, range, acceptable, explore, allowFields, diagonal, pursuit, now)
     if planningWork then planningWork.paths=planningWork.paths+1 end
     local start=world.player
     if distance(start,goal)<=range and (not acceptable or acceptable(start)) then return nil, true, 0 end
@@ -449,6 +459,19 @@ function Hunt.path(world, goal, range, acceptable, explore, allowFields, diagona
     local goalKey=goal.x+goal.y*65536
     local incompleteGoal=goal.x<minX or goal.x>maxX or goal.y<minY or goal.y>maxY or (explore and allowed[goalKey]==nil and not blocked[goalKey])
     local routeContext
+    -- One short-lived path per focus. Validate the entire remainder against
+    -- this observation, including occupied corners and the final firing line.
+    if pursuit and not allowFields and not incompleteGoal and acceptable then
+        local context=cell(goal)..':'..range..':'..tostring(not not diagonal)
+        local path=pursuit.approachPath
+        if path and path.context==context and now<path.expires then
+            local last=path.nodes[#path.nodes]
+            local move,steps=validSuffix(path,start,last,allowed,blocked,diagonal)
+            if move and acceptable({x=last.x,y=last.y,z=start.z}) then return move,false,steps end
+        end
+        pursuit.approachPath=nil
+        routeContext={key=context,pursuit=pursuit,expires=now+600}
+    end
     if graph and world._cacheRoute and range==0 and not acceptable and not incompleteGoal then
         local count=0;for _ in pairs(blocked) do count=count+1 end
         local cacheKey=goalKey..':'..(allowFields=='emergency' and 'emergency' or allowFields and 'fields' or 'clean')..':'..tostring(not not diagonal)
@@ -565,6 +588,12 @@ function Hunt.path(world, goal, range, acceptable, explore, allowFields, diagona
     local cardinalKey,cardinalArrived,cardinalSteps,cardinalComplete,cardinalNode=search(cardinalDirections,nil,true)
     return finish(cardinalKey,cardinalArrived,cardinalSteps,cardinalComplete and cardinalNode or nil,'cardinal')
 end
+-- No alternative terrain can beat the distance on an obstacle-free grid.
+local function canShorten(p,player,goal,steps)
+    if not steps then return true end
+    local dx,dy=math.abs(player.x-goal.x),math.abs(player.y-goal.y)
+    return steps>(diagonalWalking(p) and math.max(dx,dy) or dx+dy)
+end
 local function hasAdditionalStepableTiles(w)
     local graph=w._terrainGraph
     if graph and graph.source==w.tiles and graph.floor==w.player.z then return graph.additionalStepable>0 end
@@ -615,8 +644,8 @@ end
 function Hunt.clearShot(world,from,target)
     return sightChecker(world,target)(from)
 end
-function Hunt.firingStep(world,target,range,allowFields,diagonal)
-    return Hunt.path(world,target,range,sightChecker(world,target),false,allowFields,diagonal)
+function Hunt.firingStep(world,target,range,allowFields,diagonal,pursuit,now)
+    return Hunt.path(world,target,range,sightChecker(world,target),false,allowFields,diagonal,pursuit,now)
 end
 function Hunt.reachableTarget(p,w,target,allowFields)
     if planningWork then planningWork.reachable=planningWork.reachable+1 end
@@ -1319,7 +1348,7 @@ local function foreignEscapeAction(p,s,w,now,foreign)
         _terrainGraph=s.terrainGraph,_pathBlocked=w._pathBlocked} end
     local clean,arrived,cleanSteps=Hunt.path(navigationWorld,goal,0,nil,true,nil,diagonalWalking(p))
     local field,fieldArrived,fieldSteps
-    if not arrived and hasAdditionalStepableTiles(navigationWorld) then
+    if not arrived and canShorten(p,w.player,goal,cleanSteps) and hasAdditionalStepableTiles(navigationWorld) then
         field,fieldArrived,fieldSteps=Hunt.path(navigationWorld,goal,0,nil,true,true,diagonalWalking(p))
     end
     local key=clean
@@ -1399,7 +1428,7 @@ local function visibleLivingMonster(w)
     return false
 end
 local function spellAction(p,s,w,now,target,allowSelection)
-    if w.healingBlocksSpells then return nil end
+    if w.healingBlocksSpells or w.reserveRune then return nil end
     if now<(s.nextSpellAt or 0) then return nil end
     -- This planner only runs BETWEEN completed input gestures. Walking and
     -- waiting for a container/skin acknowledgement do not own the keyboard.
@@ -2338,6 +2367,12 @@ local function stackAction(p,s,w,c,t,now)
     local tops=0
     for _,item in ipairs(t.items) do if item.dragTop then top=item; tops=tops+1 end end
     if tops>1 then top=nil end
+    -- A new stack can appear before the client identifies its top. Give
+    -- only fresh, adjacent stacks a bounded chance to settle without input.
+    if tops==0 and c.createdAt and now-c.createdAt<1500 and not visibleLivingMonster(w) then
+        c.topCheckUntil=c.topCheckUntil or now+300
+        if now<c.topCheckUntil then return {kind='wait',ms=25,reason='waiting for exposed corpse on fresh stack'} end
+    end
     local known=nil
     if top then for _,task in ipairs(s.queue) do if task.id==top.id and task.instance==top.instance and cell(task)==cell(c) then known=task; break end end end
     if top and not known then
@@ -2572,6 +2607,7 @@ end
 -- Compare complete loaded-map paths, allowing a small detour around obstacles.
 -- Unknown waypoint paths keep the conservative fallback instead of guessing.
 function Hunt.lootStep(p,s,w,now,routeGoal,target,maxApproachSteps)
+    if #s.queue==0 then s.localPickup=nil;return nil end
     if planningWork then planningWork.approaches=planningWork.approaches+1 end
     local strict=p.lootBeforeRoute and p.loot and p.loot.enabled
     local priority=priorityLootTask(p,s,w,now)
@@ -2610,7 +2646,11 @@ function Hunt.lootStep(p,s,w,now,routeGoal,target,maxApproachSteps)
     local wanted={}
     local priorityWanted=false
     for _,c in ipairs(s.queue) do
-        if Hunt.corpseWorkReady(p,w,c,true) and (distance(w.player,c)>1 or (strict or c.movedByBot) and distance(w.player,c)==0) and distance(w.player,c)<=(p.lootDistance or 3) and now<c.expires and now>=(c.retryAt or 0) and corpseExists(w,c) and (not covered(w,c) or (strict or c.movedByBot) and distance(w.player,c)==0) then
+        local gap=distance(w.player,c)
+        -- Even a diagonal step can close at most one tile of the gap.
+        if gap<=maxSteps+1 and gap<=(p.lootDistance or 3) and now<c.expires and now>=(c.retryAt or 0) and
+            (gap>1 or (strict or c.movedByBot) and gap==0) and Hunt.corpseWorkReady(p,w,c,true) and
+            corpseExists(w,c) and (not covered(w,c) or (strict or c.movedByBot) and gap==0) then
             local n=0
             for _,i in ipairs(corpseTile(w,c).items) do if i.corpse or i.container then n=n+1 end end
             if (not priority or c==priority) and (n==1 or strictSearch and n>1) then wanted[#wanted+1]=c;if c.lootPriority and not c.looted then priorityWanted=true end end
@@ -2749,6 +2789,11 @@ end
 -- is only an observation, never proof of an item arriving in the backpack.
 function Hunt.result(p,s,action,sent,now,w)
     local c=action.corpse
+    if action.kind=='loot' and sent=='healing-pause' then
+        c.debugReason='healing interrupted loot; recheck after recovery'
+        s.lootPausedAt=s.lootPausedAt or now
+        return
+    end
     if action.kind=='loot' and c and c.basicLootSent then c.processedAt=now end
     if action.kind=='loot' and type(sent)=='string' then
         if sent=='moving-sent' or sent=='moving-deferred' then
@@ -2928,12 +2973,11 @@ local function combatFirst(p,s,w,now)
                             return {kind='key',key=p.attackKey or 'SPACE',ms=0,selectTarget=ready,selectRange=1,
                                 targetId=ready.id,combatSelection=true,fastTargets={ready.id},optionalAttack=true}
                         end
-                        return {kind='wait',ms=5,reason='priority approach: finishing step'}
                     end
-                    local key=Hunt.firingStep(w,chase,range,nil,diagonalWalking(p))
+                    local key=Hunt.firingStep(w,chase,range,nil,diagonalWalking(p),f,now)
                     if key and Hunt.safeApproach(p,s,w,key,now) then
                         s.selectionWatch=nil
-                        return {kind='step',key=key,reason='closing on priority target: '..chase.name}
+                        return {kind='step',key=key,pursuitId=chase.id,reason='closing on priority target: '..chase.name}
                     end
                 end
             end
@@ -3018,6 +3062,15 @@ local function nextAction(p,s,w,now)
         return stop('Invalid HP data; session stopped before further input')
     end
     if player.health==0 then return stop('Player is not alive; session stopped') end
+    if w.healingBlocksMovement or w.healingRecoveryPending then
+        s.lootPausedAt=s.lootPausedAt or now
+    elseif s.lootPausedAt then
+        -- Re-evaluate the stack on the first fresh snapshot after healing.
+        -- Leave transfer retries, expiry and ambiguous-item guards intact.
+        s.stackWatchAt=now
+        wakeChangedStacks(s,w,now)
+        s.lootPausedAt=nil
+    end
     if player.health/player.maxHealth*100<(p.minHealthPercent or 40) then
         local healingEnabled=w.healingEnabled
         if healingEnabled==nil then healingEnabled=w.healingRecoveryPending or p.healing and p.healing.enabled or p.healthPotion and p.healthPotion.enabled end
@@ -3625,14 +3678,17 @@ local function nextAction(p,s,w,now)
         local weaponRange=p.attackRange or 1
         local followRange=focusFollowRange(p,s,target)
         if followRange and not s.recovery and not s.stackMove then
-            if player.walking then return combatAction({kind='wait',ms=25,reason='focused pursuit: current step finishing'}) end
+            local pursuit=w.preciseTargeting and forceFocusedPursuit and s.focus.priority and s.defensiveTargetId~=target.id and
+                weaponRange==1 and Hunt.priorityMatch(p,target) and s.focus or nil
+            if player.walking and not pursuit then return combatAction({kind='wait',ms=25,reason='focused pursuit: current step finishing'}) end
             -- Focused pursuit uses the same verified walking shortcuts as
             -- routes. It never inherits the separate diagonal-kiting option.
-            local approach=Hunt.firingStep(w,target,followRange,nil,diagonalWalking(p))
+            local approach=Hunt.firingStep(w,target,followRange,nil,diagonalWalking(p),pursuit,now)
+            if player.walking and not approach then return combatAction({kind='wait',ms=5,reason='priority approach: rechecking path'}) end
             local crossedField=false
             if not approach then approach=Hunt.firingStep(w,target,followRange,true,diagonalWalking(p));crossedField=approach~=nil end
             if approach and Hunt.safeApproach(p,s,w,approach,now,forceFocusedPursuit) then
-                return combatAction({kind='step',key=approach,reason=crossedField and 'following focused target across damage field' or 'following focused target'})
+                return combatAction({kind='step',key=approach,pursuitId=pursuit and target.id,reason=crossedField and 'following focused target across damage field' or 'following focused target'})
             end
             -- The preferred gap may be inaccessible (for example across a
             -- fence). Keep firing from available range, not a permanent chase.
@@ -3657,7 +3713,19 @@ local function nextAction(p,s,w,now)
             if pickup then return pickup end
         end
         if notice then return notice end
-        return {kind='wait',ms=40,reason='combat: target still alive'}
+        local idle={kind='wait',ms=40,reason='combat: target still alive'}
+        if w.preciseTargeting and not player.walking and not s.spellTarget and not s.lootOwner and
+            not s.corpseHold and not s.stackMove and not s.retargeting and not s.kiting and not s.recovery and
+            not w.healingBlocksMovement and not w.healingRecoveryPending then
+            local deadline=now+40
+            local function due(at)
+                if at and at>now and at<deadline then deadline=at end
+            end
+            due(w.sharedCooldownUntil);due(s.nextSpellAt);due(s.lightAt)
+            for _,at in pairs(s.spellTimes) do due(at) end
+            idle.observeUntil=deadline
+        end
+        return idle
     end
     -- Select the next monster before a corpse gesture. Never press the attack key
     -- inside a skin key/click pair; the selected monster's autoattack can continue.
@@ -3741,8 +3809,13 @@ local function nextAction(p,s,w,now)
         s.travelGoal=travelGoal; s.travelAt=now; s.progressAt=now; s.lastPosition=cell(player)
     end
     if s.routeRetryAt then
-        if now<s.routeRetryAt then return {kind='wait',ms=100,reason='route obstruction cooldown; combat and map changes remain active'} end
+        local retry=s.blockedRoute
+        local changed=retry and (retry.origin~=cell(player) or retry.goal~=travelGoal or
+            retry.revision~=s.terrainGraph.updates)
+        if not changed and now<s.routeRetryAt then return {kind='wait',ms=100,reason='route obstruction cooldown; combat and map changes remain active'} end
+        if changed then s.routeBlockCount=nil;s.progressAt=now end
         s.routeRetryAt=nil
+        s.blockedRoute=nil
     end
     local navigationWorld=w
     if (range==0 or not corpseTile(w,goal)) and s.terrain then
@@ -3751,7 +3824,7 @@ local function nextAction(p,s,w,now)
     end
     local key, arrived, cleanSteps=Hunt.path(navigationWorld,goal,range,nil,range==0,nil,diagonalWalking(p))
     local passableShortcut=false
-    if not arrived and range==0 and hasAdditionalStepableTiles(navigationWorld) then
+    if not arrived and range==0 and (not key or (p.passableShortcuts~=false and canShorten(p,player,goal,cleanSteps))) and hasAdditionalStepableTiles(navigationWorld) then
         local objectKey,objectArrived,objectSteps=Hunt.path(navigationWorld,goal,range,nil,true,true,diagonalWalking(p))
         -- Client flag notWalkable remains a hard wall. stepable-only tiles use
         -- the separate notPathable flag and are accepted only when they form a
@@ -3761,8 +3834,24 @@ local function nextAction(p,s,w,now)
             passableShortcut=objectKey~=nil and objectSteps~=nil and (cleanSteps==nil or objectSteps<cleanSteps)
         end
     end
+    -- Seeing a distant goal once does not prove that the remembered tiles
+    -- connect to it. When both complete searches fail, use only currently
+    -- visible clean ground to get a better view. Never count this as arrival.
+    if not key and not arrived and range==0 and not s.recovery and not s.afterStair and
+        not goal.transition and not goal.step and goal.z==player.z and not corpseTile(w,goal) and
+        navigationWorld~=w and s.terrain[cell(goal)] then
+        -- With exploration off an off-screen goal yields a partial path
+        -- only to a reachable tile strictly closer than the player's tile.
+        key=Hunt.path(w,goal,0,nil,false,false,false)
+        if key and now>=(s.approachReportAt or 0) then
+            s.approachReportAt=now+5000
+            s.diagnostics[#s.diagnostics+1]='No complete remembered path; approaching waypoint '..s.index..
+                ' via visible terrain from '..cell(player)..' toward '..cell(goal)
+        end
+    end
     if arrived then
         s.progressAt=now; s.lastPosition=cell(player)
+        s.blockedRoute=nil;s.missingRouteGoal=nil
         s.routeRetryAt=nil; s.routeBlockCount=nil; s.routeBlockReportAt=nil
         if s.recovery then
             if player.walking then return {kind='wait',ms=25} end
@@ -3830,6 +3919,10 @@ local function nextAction(p,s,w,now)
         return advance(p,s,player,now)
     end
     if not s.lastPosition or s.lastPosition~=cell(player) then s.progressAt=now; s.lastPosition=cell(player) end
+    -- A newly available step must get a chance before checkpoint recovery.
+    -- Repeated unacknowledged movement still uses the normal stall timer.
+    if key and s.missingRouteGoal==travelGoal then s.progressAt=now end
+    s.missingRouteGoal=not key and travelGoal or nil
     s.navigating=true
     local destination='waypoint '..s.index..' ('..cell(goal)..') from '..cell(player)
     if now-(s.travelAt or now)>60000 then
@@ -3855,7 +3948,9 @@ local function nextAction(p,s,w,now)
         local reason='movement input did not change position'
         if not key then
             local goalTile=corpseTile(w,goal)
-            reason=not goalTile and 'no known path toward destination outside loaded map' or
+            local remembered=s.terrain and s.terrain[cell(goal)]
+            reason=not goalTile and ('destination outside current view; '..(not remembered and 'not yet observed' or
+                remembered.walkable and 'remembered walkable but no connected path' or 'remembered blocked')) or
                 (not goalTile.walkable and 'destination tile is blocked' or 'path blocked by terrain or occupied tiles')
             if goalTile and not goalTile.walkable then
                 local ids={}; for _,item in ipairs(goalTile.items) do ids[#ids+1]=tostring(item.id) end
@@ -3867,6 +3962,7 @@ local function nextAction(p,s,w,now)
         s.routeBlockCount=(s.routeBlockCount or 0)+1
         local delay=math.min(5000,500+s.routeBlockCount*500)
         s.routeRetryAt=now+delay;s.progressAt=now
+        s.blockedRoute={origin=cell(player),goal=travelGoal,revision=s.terrainGraph.updates}
         local message=(wasRecovery and 'Checkpoint recovery currently blocked; retrying original ' or
             s.recoveryTried and 'Route retry still blocked; retaining ' or 'Route currently blocked; retaining ')..destination..'; '..reason..'; retry in '..delay..' ms'
         if now>=(s.routeBlockReportAt or 0) then
@@ -4093,7 +4189,7 @@ function Hunt.next(p,s,w,now)
         s.greetingSeen[string.lower(greeting)].attempted=true
         action={kind='greet',name=greeting,reason='Spieler '..greeting..' drei Sekunden sichtbar'}
     end
-    if s.spellTarget and (s.escape or s.transition or s.floorRecovery or action.kind=='stop' or action.kind=='done' or w.healingBlocksSpells) then
+    if s.spellTarget and (s.escape or s.transition or s.floorRecovery or action.kind=='stop' or action.kind=='done' or w.healingBlocksSpells or w.reserveRune) then
         SpellTargets.cancel(s,now,'healing, retreat or route transition has priority')
     end
     -- An owned container returns early from nextAction. A due spell can share
@@ -4312,7 +4408,7 @@ function Hunt.run(profile)
             Hunt.spellResult(profile,s,action.spell,World.now(),w)
         end
         if action.kind=='step' then
-            local sent=World.step(action.key,profile.minHealthPercent or 40,action.stairs,action.explicitRouteDiagonal,action.emergencyLava,action.clearRoute and group=='empty')
+            local sent=World.step(action.key,profile.minHealthPercent or 40,action.stairs,action.explicitRouteDiagonal,action.emergencyLava,action.clearRoute and group=='empty',action.pursuitId)
             if action.key=='F2' and not sent then s.transition=nil; bot.wait(25) end
         elseif action.kind=='rightClickPlayer' then local sent=World.rightClickPlayer(); if not sent then bot.wait(25) end
         elseif action.kind=='ropeUp' then local sent=World.ropeUp(action.itemId,profile.minHealthPercent or 40); if not sent then bot.wait(25) end
@@ -4330,7 +4426,12 @@ function Hunt.run(profile)
         elseif action.kind=='spell' then
             if World.cast(action.key,action.targetId,action.range) then Hunt.spellResult(profile,s,action,World.now(),w)
             else bot.wait(25) end
-        elseif action.kind=='wait' then if w.preciseTargeting then World.combatWait(group=='combat' and math.min(action.ms,5) or action.ms,action.reason or 'hunt wait') else bot.wait(action.ms,action.reason or 'hunt wait') end
+        elseif action.kind=='wait' then
+            if w.preciseTargeting then
+                local ms=group=='combat' and math.min(action.ms,5) or action.ms
+                if action.observeUntil and not action.spell then ms=math.max(0,action.observeUntil-World.now()) end
+                World.combatWait(ms,action.reason or 'hunt wait')
+            else bot.wait(action.ms,action.reason or 'hunt wait') end
         elseif action.kind=='log' then bot.log(action.message)
         elseif action.kind=='cancelLoot' then
             if not action.corpse or not action.corpse.cancelReasonLogged then

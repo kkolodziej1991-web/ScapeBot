@@ -38,9 +38,16 @@ namespace LuaActions {
     internal static class FastTargeting {
         public static bool CombatChanged(WorldSnapshot before,WorldSnapshot after) {
             if(before==null||before.TargetId!=after.TargetId||before.Player.X!=after.Player.X||before.Player.Y!=after.Player.Y||before.Player.Z!=after.Player.Z)return true;
-            var alive=new HashSet<uint>();foreach(var c in before.Creatures)if(c.Kind=="monster"&&!c.Removed&&c.HealthPercent>0)alive.Add(c.Id);
-            int count=0;foreach(var c in after.Creatures)if(c.Kind=="monster"&&!c.Removed&&c.HealthPercent>0){count++;if(!alive.Contains(c.Id))return true;}
-            return count!=alive.Count;
+            if(before.Player.Walking!=after.Player.Walking || before.Player.Health!=after.Player.Health ||
+                before.Player.MaxHealth!=after.Player.MaxHealth || before.Player.Mana!=after.Player.Mana ||
+                before.Creatures.Length!=after.Creatures.Length)return true;
+            // A reordered list also wakes the planner. Stable polls allocate no lookup table.
+            for(int i=0;i<before.Creatures.Length;i++) {
+                var a=before.Creatures[i];var b=after.Creatures[i];
+                if(a.Id!=b.Id || a.Removed!=b.Removed || a.Kind!=b.Kind || a.Name!=b.Name ||
+                    a.X!=b.X || a.Y!=b.Y || a.Z!=b.Z || a.HealthPercent!=b.HealthPercent)return true;
+            }
+            return false;
         }
         public static void ObserveWait(int ms,WorldSnapshot baseline,Func<WorldSnapshot> read,Action check,Func<long> now,Action<int,CancellationToken> wait,CancellationToken token) {
             long deadline=now()+ms;

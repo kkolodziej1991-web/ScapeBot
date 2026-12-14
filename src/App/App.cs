@@ -1042,6 +1042,7 @@ namespace LuaActions
                         var liveSink = new LiveSink(game.Handle, game.Pid,virtualClicks:useVirtualClicks,virtualLootSpeed:selectedLootSpeed,background:useBackgroundInput,backgroundGuard:delegate {
                             if(ChatTypingGuard.Active(((IGroundUiData)connection).GroundUi()))throw new BackgroundInputUnavailableException("Unfocused hunt paused: close the game's chat input, then Resume.");
                         },adaptiveSpeed:pacing==null?null:(Func<VirtualLootSpeed>)delegate{return pacing.LootSpeed;});
+                        liveSink.HuntRuneTiming=useVirtualClicks && !skilling && !assistant && HuntSettings.Supports(source);
                         if(useBackgroundInput)Log("Experimental unfocused hunt: keys and clicks target only the selected game window. Keep it open and non-minimized; F8 stops.");
                         else if(useVirtualClicks)Log("Experimental virtual mouse input enabled: clicks, runes, container controls, verified drags and scrolling. Keyboard input and game-focus requirements remain active.");
                         if(useVirtualClicks)Log("Virtual loot/skin speed: "+selectedLootSpeed+". Max removes artificial gesture delays; transfers and skin results still require observation.");
